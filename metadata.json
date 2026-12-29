@@ -1,0 +1,8 @@
+{
+  "name": "Remix PulseGrid",
+  "description": "Real-time intraday stock screener with live candlestick charts, technical indicators, sector heatmap, and custom alert notifications.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

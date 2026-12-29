@@ -1,0 +1,572 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Shared Hardened Primitives ----
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function isMarket(val) {
+      return val is string && (val == 'NSE' || val == 'US');
+    }
+
+    function isBias(val) {
+      return val is string && (val == 'bullish' || val == 'bearish' || val == 'neutral');
+    }
+
+    function isSide(val) {
+      return val is string && (val == 'BUY' || val == 'SELL');
+    }
+
+    function isInstrumentMode(val) {
+      return val is string && (val == 'FUT' || val == 'OPT');
+    }
+
+    function isInstrumentType(val) {
+      return val is string && (val == 'FUT' || val == 'OPT_CE' || val == 'OPT_PE');
+    }
+
+    function isAlertCondition(val) {
+      return val is string && (
+        val == 'price_above' ||
+        val == 'price_below' ||
+        val == 'change_pct_above' ||
+        val == 'change_pct_below' ||
+        val == 'rel_vol_above' ||
+        val == 'rsi_above' ||
+        val == 'rsi_below' ||
+        val == 'r_factor_above'
+      );
+    }
+
+    function isExitReason(val) {
+      return val is string && (
+        val == 'SL_HIT' ||
+        val == 'T1_HIT' ||
+        val == 'T2_HIT' ||
+        val == 'MANUAL' ||
+        val == 'BIAS_REVERSAL'
+      );
+    }
+
+    function isValidOverlays(o) {
+      return o is map
+        && o.keys().hasAll(['vwap', 'ema20', 'ema50', 'bollinger', 'volume', 'rsi'])
+        && o.keys().hasOnly(['vwap', 'ema20', 'ema50', 'bollinger', 'volume', 'rsi'])
+        && o.vwap is bool
+        && o.ema20 is bool
+        && o.ema50 is bool
+        && o.bollinger is bool
+        && o.volume is bool
+        && o.rsi is bool;
+    }
+
+    function isValidAutoRules(r) {
+      return r is map
+        && r.keys().hasAll([
+          'enabled',
+          'capital',
+          'riskPerTradePct',
+          'maxOpenPositions',
+          'maxTradesPerDay',
+          'onePerSector',
+          'maxDailyLossPct',
+          'minRFactor',
+          'minRelVolume',
+          'allowCounterTrend',
+          'rsiLongMax',
+          'rsiShortMin',
+          'target1RR',
+          'target2RR',
+          'atrStopMultiplier'
+        ])
+        && r.keys().hasOnly([
+          'enabled',
+          'capital',
+          'riskPerTradePct',
+          'maxOpenPositions',
+          'maxTradesPerDay',
+          'onePerSector',
+          'maxDailyLossPct',
+          'minRFactor',
+          'minRelVolume',
+          'allowCounterTrend',
+          'rsiLongMax',
+          'rsiShortMin',
+          'target1RR',
+          'target2RR',
+          'atrStopMultiplier',
+          'instrumentMode'
+        ])
+        && r.enabled is bool
+        && r.capital is number && r.capital >= 100 && r.capital <= 1000000000
+        && r.riskPerTradePct is number && r.riskPerTradePct >= 0.05 && r.riskPerTradePct <= 25
+        && r.maxOpenPositions is number && r.maxOpenPositions >= 1 && r.maxOpenPositions <= 20
+        && r.maxTradesPerDay is number && r.maxTradesPerDay >= 1 && r.maxTradesPerDay <= 50
+        && r.onePerSector is bool
+        && r.maxDailyLossPct is number && r.maxDailyLossPct >= 0.1 && r.maxDailyLossPct <= 50
+        && r.minRFactor is number && r.minRFactor >= 0 && r.minRFactor <= 50
+        && r.minRelVolume is number && r.minRelVolume >= 0 && r.minRelVolume <= 50
+        && r.allowCounterTrend is bool
+        && r.rsiLongMax is number && r.rsiLongMax >= 30 && r.rsiLongMax <= 100
+        && r.rsiShortMin is number && r.rsiShortMin >= 0 && r.rsiShortMin <= 70
+        && r.target1RR is number && r.target1RR >= 0.2 && r.target1RR <= 20
+        && r.target2RR is number && r.target2RR >= 0.5 && r.target2RR <= 30
+        && r.atrStopMultiplier is number && r.atrStopMultiplier >= 0.2 && r.atrStopMultiplier <= 10
+        && (!('instrumentMode' in r) || isInstrumentMode(r.instrumentMode));
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'displayName',
+          'email',
+          'photoURL',
+          'market',
+          'theme',
+          'soundEnabled',
+          'watchlist',
+          'overlays',
+          'autoRules',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'email',
+          'photoURL',
+          'market',
+          'theme',
+          'soundEnabled',
+          'watchlist',
+          'overlays',
+          'autoRules',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && data.displayName is string && data.displayName.size() <= 100
+        && data.email is string && data.email.size() <= 200
+        && data.photoURL is string && data.photoURL.size() <= 500
+        && isMarket(data.market)
+        && data.theme is string && (data.theme == 'dark' || data.theme == 'light')
+        && data.soundEnabled is bool
+        && data.watchlist is list
+        && data.watchlist.size() <= 100
+        && (data.watchlist.size() == 0 || (data.watchlist[0] is string && data.watchlist[0].size() <= 24))
+        && isValidOverlays(data.overlays)
+        && isValidAutoRules(data.autoRules)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAlertRule(data, userId, alertId) {
+      return data.keys().hasAll([
+          'id',
+          'ownerId',
+          'symbol',
+          'market',
+          'condition',
+          'threshold',
+          'note',
+          'enabled',
+          'oneShot',
+          'cooldownSec',
+          'createdAtMs',
+          'lastTriggeredAtMs',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerId',
+          'symbol',
+          'market',
+          'condition',
+          'threshold',
+          'note',
+          'enabled',
+          'oneShot',
+          'cooldownSec',
+          'createdAtMs',
+          'lastTriggeredAtMs',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.id) && data.id == alertId
+        && isValidId(data.ownerId) && data.ownerId == request.auth.uid && data.ownerId == userId
+        && data.symbol is string && data.symbol.size() >= 1 && data.symbol.size() <= 24
+        && isMarket(data.market)
+        && isAlertCondition(data.condition)
+        && data.threshold is number
+        && data.note is string && data.note.size() <= 200
+        && data.enabled is bool
+        && data.oneShot is bool
+        && data.cooldownSec is number && data.cooldownSec >= 0 && data.cooldownSec <= 86400
+        && data.createdAtMs is number && data.createdAtMs >= 0
+        && (data.lastTriggeredAtMs == null || data.lastTriggeredAtMs is number)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAlertEvent(data, userId, eventId) {
+      return data.keys().hasAll([
+          'id',
+          'ownerId',
+          'ruleId',
+          'symbol',
+          'market',
+          'condition',
+          'threshold',
+          'observedValue',
+          'priceAtTrigger',
+          'message',
+          'timestampMs',
+          'isTest',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerId',
+          'ruleId',
+          'symbol',
+          'market',
+          'condition',
+          'threshold',
+          'observedValue',
+          'priceAtTrigger',
+          'message',
+          'timestampMs',
+          'isTest',
+          'createdAt'
+        ])
+        && isValidId(data.id) && data.id == eventId
+        && isValidId(data.ownerId) && data.ownerId == request.auth.uid && data.ownerId == userId
+        && data.ruleId is string && data.ruleId.size() >= 1 && data.ruleId.size() <= 128
+        && data.symbol is string && data.symbol.size() >= 1 && data.symbol.size() <= 24
+        && isMarket(data.market)
+        && isAlertCondition(data.condition)
+        && data.threshold is number
+        && data.observedValue is number
+        && data.priceAtTrigger is number
+        && data.message is string && data.message.size() <= 300
+        && data.timestampMs is number && data.timestampMs >= 0
+        && data.isTest is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPaperPosition(data, userId, positionId) {
+      return data.keys().hasAll([
+          'id',
+          'ownerId',
+          'symbol',
+          'market',
+          'sector',
+          'side',
+          'quantity',
+          'initialQuantity',
+          'entryPrice',
+          'stopLoss',
+          'target1',
+          'target2',
+          't1Hit',
+          'rFactorAtEntry',
+          'relVolumeAtEntry',
+          'biasAtEntry',
+          'counterTrend',
+          'openedAtMs',
+          'realizedPnL',
+          'reason',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerId',
+          'symbol',
+          'market',
+          'sector',
+          'side',
+          'quantity',
+          'initialQuantity',
+          'entryPrice',
+          'stopLoss',
+          'target1',
+          'target2',
+          't1Hit',
+          'rFactorAtEntry',
+          'relVolumeAtEntry',
+          'biasAtEntry',
+          'counterTrend',
+          'openedAtMs',
+          'realizedPnL',
+          'reason',
+          'instrumentType',
+          'contractLabel',
+          'lotSize',
+          'lots',
+          'expiry',
+          'strike',
+          'marginRequired',
+          'entryBasis',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.id) && data.id == positionId
+        && isValidId(data.ownerId) && data.ownerId == request.auth.uid && data.ownerId == userId
+        && data.symbol is string && data.symbol.size() >= 1 && data.symbol.size() <= 24
+        && isMarket(data.market)
+        && data.sector is string && data.sector.size() >= 1 && data.sector.size() <= 60
+        && isSide(data.side)
+        && data.quantity is number && data.quantity > 0
+        && data.initialQuantity is number && data.initialQuantity > 0
+        && data.entryPrice is number && data.entryPrice > 0
+        && data.stopLoss is number && data.stopLoss > 0
+        && data.target1 is number && data.target1 > 0
+        && data.target2 is number && data.target2 > 0
+        && data.t1Hit is bool
+        && data.rFactorAtEntry is number
+        && data.relVolumeAtEntry is number
+        && isBias(data.biasAtEntry)
+        && data.counterTrend is bool
+        && data.openedAtMs is number && data.openedAtMs >= 0
+        && data.realizedPnL is number
+        && data.reason is string && data.reason.size() <= 240
+        && (!('instrumentType' in data) || isInstrumentType(data.instrumentType))
+        && (!('contractLabel' in data) || (data.contractLabel is string && data.contractLabel.size() <= 48))
+        && (!('lotSize' in data) || (data.lotSize is number && data.lotSize >= 1))
+        && (!('lots' in data) || (data.lots is number && data.lots >= 1))
+        && (!('expiry' in data) || (data.expiry is string && data.expiry.size() <= 32))
+        && (!('strike' in data) || (data.strike is number && data.strike >= 0))
+        && (!('marginRequired' in data) || (data.marginRequired is number && data.marginRequired >= 0))
+        && (!('entryBasis' in data) || data.entryBasis is number)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidClosedTrade(data, userId, tradeId) {
+      return data.keys().hasAll([
+          'id',
+          'ownerId',
+          'symbol',
+          'market',
+          'sector',
+          'side',
+          'quantity',
+          'entryPrice',
+          'exitPrice',
+          'pnl',
+          'pnlPct',
+          'exitReason',
+          'biasAtEntry',
+          'openedAtMs',
+          'closedAtMs',
+          'note',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerId',
+          'symbol',
+          'market',
+          'sector',
+          'side',
+          'quantity',
+          'entryPrice',
+          'exitPrice',
+          'pnl',
+          'pnlPct',
+          'exitReason',
+          'biasAtEntry',
+          'openedAtMs',
+          'closedAtMs',
+          'note',
+          'instrumentType',
+          'contractLabel',
+          'lotSize',
+          'lots',
+          'expiry',
+          'strike',
+          'createdAt'
+        ])
+        && isValidId(data.id) && data.id == tradeId
+        && isValidId(data.ownerId) && data.ownerId == request.auth.uid && data.ownerId == userId
+        && data.symbol is string && data.symbol.size() >= 1 && data.symbol.size() <= 24
+        && isMarket(data.market)
+        && data.sector is string && data.sector.size() >= 1 && data.sector.size() <= 60
+        && isSide(data.side)
+        && data.quantity is number && data.quantity > 0
+        && data.entryPrice is number && data.entryPrice > 0
+        && data.exitPrice is number && data.exitPrice > 0
+        && data.pnl is number
+        && data.pnlPct is number
+        && isExitReason(data.exitReason)
+        && isBias(data.biasAtEntry)
+        && data.openedAtMs is number && data.openedAtMs >= 0
+        && data.closedAtMs is number && data.closedAtMs >= 0
+        && data.note is string && data.note.size() <= 240
+        && (!('instrumentType' in data) || isInstrumentType(data.instrumentType))
+        && (!('contractLabel' in data) || (data.contractLabel is string && data.contractLabel.size() <= 48))
+        && (!('lotSize' in data) || (data.lotSize is number && data.lotSize >= 1))
+        && (!('lots' in data) || (data.lots is number && data.lots >= 1))
+        && (!('expiry' in data) || (data.expiry is string && data.expiry.size() <= 32))
+        && (!('strike' in data) || (data.strike is number && data.strike >= 0))
+        && data.createdAt is timestamp;
+    }
+
+    // ---- /users/{userId} (PII Isolated, Owner-Only) ----
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoURL', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['market', 'theme', 'soundEnabled', 'overlays', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['watchlist', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['autoRules', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['market', 'theme', 'soundEnabled', 'watchlist', 'overlays', 'autoRules', 'updatedAt'])
+        );
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // ---- /users/{userId}/alerts/{alertId} ----
+      match /alerts/{alertId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(alertId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(alertId)
+          && isValidAlertRule(incoming(), userId, alertId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(alertId)
+          && isValidAlertRule(incoming(), userId, alertId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAtMs == existing().createdAtMs
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['symbol', 'market', 'condition', 'threshold', 'note', 'enabled', 'oneShot', 'cooldownSec', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['enabled', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['enabled', 'lastTriggeredAtMs', 'updatedAt'])
+          );
+
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(alertId);
+      }
+
+      // ---- /users/{userId}/alertHistory/{eventId} (Append-Only Event Log) ----
+      match /alertHistory/{eventId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(eventId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(eventId)
+          && isValidAlertEvent(incoming(), userId, eventId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(eventId);
+      }
+
+      // ---- /users/{userId}/positions/{positionId} (Open Paper Positions) ----
+      match /positions/{positionId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(positionId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(positionId)
+          && isValidPaperPosition(incoming(), userId, positionId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(positionId)
+          && isValidPaperPosition(incoming(), userId, positionId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().symbol == existing().symbol
+          && incoming().market == existing().market
+          && incoming().side == existing().side
+          && incoming().initialQuantity == existing().initialQuantity
+          && incoming().entryPrice == existing().entryPrice
+          && incoming().openedAtMs == existing().openedAtMs
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && existing().t1Hit == false
+          && incoming().t1Hit == true
+          && incoming().quantity <= existing().quantity
+          && incoming().diff(existing()).affectedKeys().hasOnly(['quantity', 'lots', 'stopLoss', 't1Hit', 'realizedPnL', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(positionId);
+      }
+
+      // ---- /users/{userId}/trades/{tradeId} (Immutable Trade Journal) ----
+      match /trades/{tradeId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(tradeId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(tradeId)
+          && isValidClosedTrade(incoming(), userId, tradeId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(tradeId);
+      }
+    }
+  }
+}

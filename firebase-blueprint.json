@@ -1,0 +1,535 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private authenticated user profile, UI preferences, watchlist, chart overlays, and Auto-Pilot paper-trading rules.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Immutable Firebase Auth UID matching the document ID."
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "User display name from Google profile."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200,
+          "description": "Private user email address (PII, owner-only access)."
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Optional Google profile photo URL."
+        },
+        "market": {
+          "type": "string",
+          "enum": ["NSE", "US"],
+          "description": "Last active exchange."
+        },
+        "theme": {
+          "type": "string",
+          "enum": ["dark", "light"],
+          "description": "UI color theme preference."
+        },
+        "soundEnabled": {
+          "type": "boolean",
+          "description": "Whether alert chime audio is enabled."
+        },
+        "watchlist": {
+          "type": "array",
+          "description": "Bounded list of watchlisted stock symbols (max 100)."
+        },
+        "overlays": {
+          "type": "object",
+          "description": "Chart indicator overlay toggles (vwap, ema20, ema50, bollinger, volume, rsi)."
+        },
+        "autoRules": {
+          "type": "object",
+          "description": "Auto-Pilot intraday F&O paper-trading configuration rules (includes optional instrumentMode: FUT | OPT)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last profile update."
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "email",
+        "photoURL",
+        "market",
+        "theme",
+        "soundEnabled",
+        "watchlist",
+        "overlays",
+        "autoRules",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AlertRule": {
+      "title": "AlertRule",
+      "description": "User-owned intraday stock alert rule.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "symbol": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "market": {
+          "type": "string",
+          "enum": ["NSE", "US"]
+        },
+        "condition": {
+          "type": "string",
+          "enum": [
+            "price_above",
+            "price_below",
+            "change_pct_above",
+            "change_pct_below",
+            "rel_vol_above",
+            "rsi_above",
+            "rsi_below",
+            "r_factor_above"
+          ]
+        },
+        "threshold": {
+          "type": "number"
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "oneShot": {
+          "type": "boolean"
+        },
+        "cooldownSec": {
+          "type": "number"
+        },
+        "createdAtMs": {
+          "type": "number"
+        },
+        "lastTriggeredAtMs": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "symbol",
+        "market",
+        "condition",
+        "threshold",
+        "note",
+        "enabled",
+        "oneShot",
+        "cooldownSec",
+        "createdAtMs",
+        "lastTriggeredAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AlertEvent": {
+      "title": "AlertEvent",
+      "description": "Immutable triggered alert or Auto-Pilot event log entry belonging to a user.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ruleId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "symbol": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "market": {
+          "type": "string",
+          "enum": ["NSE", "US"]
+        },
+        "condition": {
+          "type": "string",
+          "enum": [
+            "price_above",
+            "price_below",
+            "change_pct_above",
+            "change_pct_below",
+            "rel_vol_above",
+            "rsi_above",
+            "rsi_below",
+            "r_factor_above"
+          ]
+        },
+        "threshold": {
+          "type": "number"
+        },
+        "observedValue": {
+          "type": "number"
+        },
+        "priceAtTrigger": {
+          "type": "number"
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "timestampMs": {
+          "type": "number"
+        },
+        "isTest": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "ruleId",
+        "symbol",
+        "market",
+        "condition",
+        "threshold",
+        "observedValue",
+        "priceAtTrigger",
+        "message",
+        "timestampMs",
+        "isTest",
+        "createdAt"
+      ]
+    },
+    "PaperPosition": {
+      "title": "PaperPosition",
+      "description": "Open Auto-Pilot paper trade position (live MTM price/PnL computed client-side to avoid tick write storms).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "symbol": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "market": {
+          "type": "string",
+          "enum": ["NSE", "US"]
+        },
+        "sector": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "side": {
+          "type": "string",
+          "enum": ["BUY", "SELL"]
+        },
+        "quantity": {
+          "type": "number"
+        },
+        "initialQuantity": {
+          "type": "number"
+        },
+        "entryPrice": {
+          "type": "number"
+        },
+        "stopLoss": {
+          "type": "number"
+        },
+        "target1": {
+          "type": "number"
+        },
+        "target2": {
+          "type": "number"
+        },
+        "t1Hit": {
+          "type": "boolean"
+        },
+        "rFactorAtEntry": {
+          "type": "number"
+        },
+        "relVolumeAtEntry": {
+          "type": "number"
+        },
+        "biasAtEntry": {
+          "type": "string",
+          "enum": ["bullish", "bearish", "neutral"]
+        },
+        "counterTrend": {
+          "type": "boolean"
+        },
+        "openedAtMs": {
+          "type": "number"
+        },
+        "realizedPnL": {
+          "type": "number"
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "instrumentType": {
+          "type": "string",
+          "enum": ["FUT", "OPT_CE", "OPT_PE"],
+          "description": "Optional F&O instrument type (defaults to FUT for legacy docs)."
+        },
+        "contractLabel": {
+          "type": "string",
+          "maxLength": 48,
+          "description": "Optional human-readable F&O contract identifier."
+        },
+        "lotSize": {
+          "type": "number",
+          "description": "Optional units per F&O lot."
+        },
+        "lots": {
+          "type": "number",
+          "description": "Optional number of open lots."
+        },
+        "expiry": {
+          "type": "string",
+          "maxLength": 32,
+          "description": "Optional F&O expiry date string."
+        },
+        "strike": {
+          "type": "number",
+          "description": "Optional option strike price (0 for futures)."
+        },
+        "marginRequired": {
+          "type": "number",
+          "description": "Optional estimated margin or option premium outlay."
+        },
+        "entryBasis": {
+          "type": "number",
+          "description": "Optional futures basis or spot entry reference for delta MTM."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "symbol",
+        "market",
+        "sector",
+        "side",
+        "quantity",
+        "initialQuantity",
+        "entryPrice",
+        "stopLoss",
+        "target1",
+        "target2",
+        "t1Hit",
+        "rFactorAtEntry",
+        "relVolumeAtEntry",
+        "biasAtEntry",
+        "counterTrend",
+        "openedAtMs",
+        "realizedPnL",
+        "reason",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ClosedPaperTrade": {
+      "title": "ClosedPaperTrade",
+      "description": "Immutable closed paper trade journal record.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "symbol": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "market": {
+          "type": "string",
+          "enum": ["NSE", "US"]
+        },
+        "sector": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "side": {
+          "type": "string",
+          "enum": ["BUY", "SELL"]
+        },
+        "quantity": {
+          "type": "number"
+        },
+        "entryPrice": {
+          "type": "number"
+        },
+        "exitPrice": {
+          "type": "number"
+        },
+        "pnl": {
+          "type": "number"
+        },
+        "pnlPct": {
+          "type": "number"
+        },
+        "exitReason": {
+          "type": "string",
+          "enum": ["SL_HIT", "T1_HIT", "T2_HIT", "MANUAL", "BIAS_REVERSAL"]
+        },
+        "biasAtEntry": {
+          "type": "string",
+          "enum": ["bullish", "bearish", "neutral"]
+        },
+        "openedAtMs": {
+          "type": "number"
+        },
+        "closedAtMs": {
+          "type": "number"
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "instrumentType": {
+          "type": "string",
+          "enum": ["FUT", "OPT_CE", "OPT_PE"],
+          "description": "Optional F&O instrument type."
+        },
+        "contractLabel": {
+          "type": "string",
+          "maxLength": 48,
+          "description": "Optional F&O contract identifier."
+        },
+        "lotSize": {
+          "type": "number",
+          "description": "Optional units per F&O lot."
+        },
+        "lots": {
+          "type": "number",
+          "description": "Optional number of closed lots."
+        },
+        "expiry": {
+          "type": "string",
+          "maxLength": 32,
+          "description": "Optional F&O expiry date string."
+        },
+        "strike": {
+          "type": "number",
+          "description": "Optional option strike price (0 for futures)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "symbol",
+        "market",
+        "sector",
+        "side",
+        "quantity",
+        "entryPrice",
+        "exitPrice",
+        "pnl",
+        "pnlPct",
+        "exitReason",
+        "biasAtEntry",
+        "openedAtMs",
+        "closedAtMs",
+        "note",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only user profile containing email (PII), preferences, bounded watchlist, chart overlays, and Auto-Pilot rules."
+    },
+    "/users/{userId}/alerts/{alertId}": {
+      "schema": { "$ref": "#/entities/AlertRule" },
+      "description": "Owner-only intraday stock alert rules."
+    },
+    "/users/{userId}/alertHistory/{eventId}": {
+      "schema": { "$ref": "#/entities/AlertEvent" },
+      "description": "Owner-only triggered alert and Auto-Pilot event log."
+    },
+    "/users/{userId}/positions/{positionId}": {
+      "schema": { "$ref": "#/entities/PaperPosition" },
+      "description": "Owner-only open Auto-Pilot paper positions."
+    },
+    "/users/{userId}/trades/{tradeId}": {
+      "schema": { "$ref": "#/entities/ClosedPaperTrade" },
+      "description": "Owner-only closed Auto-Pilot paper trade journal entries."
+    }
+  }
+}

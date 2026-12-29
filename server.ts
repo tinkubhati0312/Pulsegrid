@@ -1,0 +1,1584 @@
+import express from 'express';
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import { INDEX_SEEDS, STOCK_SEEDS, type IndexSeed, type StockSeed } from './src/data/seedStocks.ts';
+import type {
+  Candle,
+  GoldAssetQuote,
+  GoldDeskResponse,
+  GoldIntradayPoint,
+  GoldNewsItem,
+  GoldNewsResponse,
+  GoldOrderBook,
+  GoldRelationType,
+  GoldVenueCode,
+  MarketChartResponse,
+  MarketCode,
+  MarketDepthResponse,
+  MarketIndex,
+  MarketQuotesResponse,
+  OISnapshotResponse,
+  OISummaryItem,
+  OISummaryResponse,
+  StockQuote,
+  Timeframe,
+  XauUsdResponse,
+  XauUsdSpotQuote,
+  XauUsdSpreadProfile,
+} from './src/types/market.ts';
+import {
+  calculateATR,
+  calculateEMA,
+  calculateRFactor,
+  calculateRSI,
+  calculateVWAP,
+  classifySignal,
+  computeIntradayPacedRelVolume,
+  round2,
+} from './src/utils/indicators.ts';
+import {
+  buildOISnapshot,
+  type RawGrowwDerivativesPayload,
+} from './src/utils/oiAnalytics.ts';
+import {
+  buildMarketDepthResponse,
+  type RawGrowwDepthBook,
+  type RawGrowwLivePrice,
+} from './src/utils/depthAnalytics.ts';
+import {
+  buildGoldOrderBook,
+  computeGoldSentiment,
+  computeNewsSentimentScore,
+  normalizeMacroCalendar,
+  parseRssItems,
+  type RawBookTuple,
+  type RawCalendarEvent,
+} from './src/utils/goldAnalytics.ts';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const PORT = Number(process.env.PORT) || 3000;
+const IS_PROD = process.env.NODE_ENV === 'production';
+
+const YAHOO_HOST = 'https://query1.finance.yahoo.com';
+const REQUEST_HEADERS = {
+  'User-Agent': 'Mozilla/5.0 (compatible; PulseGridScreener/1.0)',
+  Accept: 'application/json',
+};
+
+const VALID_MARKETS = new Set<MarketCode>(['NSE', 'US']);
+const VALID_TIMEFRAMES = new Set<Timeframe>(['1m', '5m', '15m', '1H', '1D']);
+
+const TIMEFRAME_QUERY: Record<Timeframe, { interval: string; range: string }> = {
+  '1m': { interval: '1m', range: '1d' },
+  '5m': { interval: '5m', range: '5d' },
+  '15m': { interval: '15m', range: '5d' },
+  '1H': { interval: '60m', range: '1mo' },
+  '1D': { interval: '1d', range: '6mo' },
+};
+
+const STOCK_BY_KEY = new Map<string, StockSeed>();
+for (const seed of STOCK_SEEDS) {
+  STOCK_BY_KEY.set(`${seed.market}:${seed.symbol}`, seed);
+}
+
+interface YahooChartResult {
+  meta?: {
+    symbol?: string;
+    regularMarketPrice?: number;
+    chartPreviousClose?: number;
+    previousClose?: number;
+    regularMarketDayHigh?: number;
+    regularMarketDayLow?: number;
+    regularMarketVolume?: number;
+    regularMarketTime?: number;
+  };
+  timestamp?: number[];
+  indicators?: {
+    quote?: Array<{
+      open?: Array<number | null>;
+      high?: Array<number | null>;
+      low?: Array<number | null>;
+      close?: Array<number | null>;
+      volume?: Array<number | null>;
+    }>;
+  };
+}
+
+interface YahooChartPayload {
+  chart?: {
+    result?: YahooChartResult[];
+  };
+}
+
+interface CacheEntry<T> {
+  data: T;
+  expiresAt: number;
+}
+
+const quotesCache = new Map<MarketCode, CacheEntry<MarketQuotesResponse>>();
+const inFlightQuotes = new Map<MarketCode, Promise<MarketQuotesResponse>>();
+const chartCache = new Map<string, CacheEntry<MarketChartResponse>>();
+const lastKnownStocks = new Map<string, StockQuote>();
+const lastKnownIndices = new Map<string, MarketIndex>();
+
+const QUOTES_TTL_MS = 15_000;
+const CHART_TTL_MS = 8_000;
+const FETCH_TIMEOUT_MS = 6_000;
+
+async function fetchYahooChart(
+  yahooSymbol: string,
+  interval: string,
+  range: string,
+): Promise<YahooChartResult> {
+  // Strict allowlist validation on outbound parameters prevents SSRF/path injection
+  if (!/^[A-Za-z0-9^.&_-]{1,24}$/.test(yahooSymbol)) {
+    throw new Error('Invalid symbol format');
+  }
+  const encoded = encodeURIComponent(yahooSymbol);
+  const url = `${YAHOO_HOST}/v8/finance/chart/${encoded}?interval=${encodeURIComponent(interval)}&range=${encodeURIComponent(range)}`;
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+  try {
+    const response = await fetch(url, {
+      method: 'GET',
+      headers: REQUEST_HEADERS,
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      throw new Error(`Upstream HTTP ${response.status}`);
+    }
+    const payload = (await response.json()) as YahooChartPayload;
+    const result = payload?.chart?.result?.[0];
+    if (!result || !result.meta) {
+      throw new Error('Malformed upstream response');
+    }
+    return result;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+function parseCandles(
+  timestamps: number[] | undefined,
+  quoteObj:
+    | {
+        open?: Array<number | null>;
+        high?: Array<number | null>;
+        low?: Array<number | null>;
+        close?: Array<number | null>;
+        volume?: Array<number | null>;
+      }
+    | undefined,
+  maxBars: number,
+): Candle[] {
+  if (!timestamps || !quoteObj) return [];
+  const opens = quoteObj.open ?? [];
+  const highs = quoteObj.high ?? [];
+  const lows = quoteObj.low ?? [];
+  const closes = quoteObj.close ?? [];
+  const volumes = quoteObj.volume ?? [];
+
+  const candles: Candle[] = [];
+  for (let i = 0; i < timestamps.length; i += 1) {
+    const t = timestamps[i];
+    const o = opens[i];
+    const h = highs[i];
+    const l = lows[i];
+    const c = closes[i];
+    const v = volumes[i];
+    if (
+      typeof t !== 'number' ||
+      typeof o !== 'number' ||
+      typeof h !== 'number' ||
+      typeof l !== 'number' ||
+      typeof c !== 'number' ||
+      !Number.isFinite(o) ||
+      !Number.isFinite(h) ||
+      !Number.isFinite(l) ||
+      !Number.isFinite(c)
+    ) {
+      continue;
+    }
+    candles.push({
+      time: t,
+      open: round2(o),
+      high: round2(h),
+      low: round2(l),
+      close: round2(c),
+      volume: typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.round(v) : 0,
+    });
+  }
+
+  return candles.slice(-maxBars);
+}
+
+async function runWithConcurrency<T, R>(
+  items: T[],
+  limit: number,
+  worker: (item: T) => Promise<R>,
+): Promise<PromiseSettledResult<R>[]> {
+  const results: PromiseSettledResult<R>[] = new Array(items.length);
+  let cursor = 0;
+
+  async function next(): Promise<void> {
+    while (cursor < items.length) {
+      const idx = cursor;
+      cursor += 1;
+      try {
+        const value = await worker(items[idx]);
+        results[idx] = { status: 'fulfilled', value };
+      } catch (reason) {
+        results[idx] = { status: 'rejected', reason };
+      }
+    }
+  }
+
+  const runners = Array.from({ length: Math.min(limit, items.length) }, () => next());
+  await Promise.all(runners);
+  return results;
+}
+
+function buildLiveStock(
+  seed: StockSeed,
+  result: Awaited<ReturnType<typeof fetchYahooChart>>,
+): StockQuote {
+  const meta = result.meta!;
+  // Keep full 5d 5m history for accurate time-of-day volume pacing, slice 90 bars for UI
+  const allCandles = parseCandles(result.timestamp, result.indicators?.quote?.[0], 420);
+  const candles = allCandles.slice(-90);
+  const lastCandle = allCandles[allCandles.length - 1];
+
+  const price = round2(
+    typeof meta.regularMarketPrice === 'number'
+      ? meta.regularMarketPrice
+      : lastCandle?.close ?? seed.basePrice,
+  );
+
+  // Use recent prior-session close when available
+  const prevClose = round2(
+    typeof meta.previousClose === 'number' && meta.previousClose > 0
+      ? meta.previousClose
+      : typeof meta.chartPreviousClose === 'number' && meta.chartPreviousClose > 0
+        ? meta.chartPreviousClose
+        : seed.prevClose,
+  );
+
+  // Compute day open/high/low/volume using today's session slice across full 5d history
+  const dayStart = allCandles.length > 0
+    ? (() => {
+        const lastDate = new Date(allCandles[allCandles.length - 1].time * 1000).toDateString();
+        let idx = allCandles.length - 1;
+        while (idx > 0 && new Date(allCandles[idx - 1].time * 1000).toDateString() === lastDate) {
+          idx -= 1;
+        }
+        return idx;
+      })()
+    : 0;
+  const sessionCandles = allCandles.slice(dayStart);
+  const priorCandles = allCandles.slice(0, dayStart);
+
+  const open = round2(sessionCandles[0]?.open ?? lastCandle?.open ?? price);
+  let sessionHigh = price;
+  let sessionLow = price;
+  let sessionVol = 0;
+  for (const c of sessionCandles) {
+    if (c.high > sessionHigh) sessionHigh = c.high;
+    if (c.low < sessionLow) sessionLow = c.low;
+    sessionVol += c.volume;
+  }
+
+  const high = round2(
+    typeof meta.regularMarketDayHigh === 'number' && meta.regularMarketDayHigh > 0
+      ? meta.regularMarketDayHigh
+      : sessionHigh,
+  );
+  const low = round2(
+    typeof meta.regularMarketDayLow === 'number' && meta.regularMarketDayLow > 0
+      ? meta.regularMarketDayLow
+      : sessionLow,
+  );
+  const volume =
+    typeof meta.regularMarketVolume === 'number' && meta.regularMarketVolume > 0
+      ? Math.round(meta.regularMarketVolume)
+      : sessionVol;
+
+  const change = round2(price - prevClose);
+  const changePct = round2(prevClose > 0 ? (change / prevClose) * 100 : 0);
+
+  // Time-of-day paced relative volume so morning sessions match TradeFinder R-Vol
+  const avgDailyVol =
+    priorCandles.length >= 20
+      ? (() => {
+          const dailyTotals = new Map<string, number>();
+          for (const c of priorCandles) {
+            const key = new Date(c.time * 1000).toDateString();
+            dailyTotals.set(key, (dailyTotals.get(key) ?? 0) + c.volume);
+          }
+          const vals = Array.from(dailyTotals.values()).filter((v) => v > 0);
+          return vals.length > 0
+            ? vals.reduce((sum, v) => sum + v, 0) / vals.length
+            : seed.avgVolume;
+        })()
+      : seed.avgVolume;
+
+  const relVolume = computeIntradayPacedRelVolume(
+    sessionCandles,
+    priorCandles,
+    volume,
+    avgDailyVol,
+  );
+
+  const closes = candles.map((c) => c.close);
+  const vwapSeries = calculateVWAP(sessionCandles.length >= 2 ? sessionCandles : candles);
+  const vwap = round2(vwapSeries[vwapSeries.length - 1] ?? price);
+  const vwapDiffPct = round2(vwap > 0 ? ((price - vwap) / vwap) * 100 : 0);
+
+  const ema20Series = calculateEMA(closes, 20);
+  const ema50Series = calculateEMA(closes, 50);
+  const ema20 = round2(ema20Series[ema20Series.length - 1] ?? price);
+  const ema50 = round2(ema50Series[ema50Series.length - 1] ?? price);
+
+  const rsiSeries = calculateRSI(closes, 14);
+  const rsi = round2(rsiSeries[rsiSeries.length - 1] ?? 50);
+  const atr = calculateATR(candles, 14);
+  const rFactor = calculateRFactor(relVolume, changePct, rsi);
+  const signal = classifySignal({ changePct, relVolume, rsi, vwapDiffPct });
+
+  const prevStored = lastKnownStocks.get(`${seed.market}:${seed.symbol}`);
+  const tickDir: StockQuote['tickDir'] = prevStored
+    ? price > prevStored.price
+      ? 'up'
+      : price < prevStored.price
+        ? 'down'
+        : 'flat'
+    : 'flat';
+  const tickSeq = (prevStored?.tickSeq ?? 0) + (tickDir !== 'flat' ? 1 : 0);
+
+  const quote: StockQuote = {
+    symbol: seed.symbol,
+    name: seed.name,
+    market: seed.market,
+    sector: seed.sector,
+    price,
+    prevClose,
+    open,
+    high,
+    low,
+    change,
+    changePct,
+    volume,
+    avgVolume: Math.round(avgDailyVol),
+    relVolume,
+    vwap,
+    vwapDiffPct,
+    ema20,
+    ema50,
+    rsi,
+    atr,
+    rFactor,
+    marketCapLabel: seed.marketCapLabel,
+    signal,
+    tickDir,
+    tickSeq,
+    volatility: seed.volatility,
+    // Trim bulk quote payload for 200+ stock speed; LiveChart fetches full history via /api/market/chart
+    candles: candles.slice(-20),
+    sparkline: closes.slice(-28),
+  };
+
+  lastKnownStocks.set(`${seed.market}:${seed.symbol}`, quote);
+  return quote;
+}
+
+function buildLiveIndex(
+  seed: IndexSeed,
+  result: Awaited<ReturnType<typeof fetchYahooChart>>,
+): MarketIndex {
+  const meta = result.meta!;
+  const value = round2(
+    typeof meta.regularMarketPrice === 'number' ? meta.regularMarketPrice : seed.value,
+  );
+  const prevClose = round2(
+    typeof meta.previousClose === 'number' && meta.previousClose > 0
+      ? meta.previousClose
+      : typeof meta.chartPreviousClose === 'number' && meta.chartPreviousClose > 0
+        ? meta.chartPreviousClose
+        : seed.prevClose,
+  );
+  const change = round2(value - prevClose);
+  const changePct = round2(prevClose > 0 ? (change / prevClose) * 100 : 0);
+  const prevStored = lastKnownIndices.get(seed.id);
+  const tickDir: MarketIndex['tickDir'] = prevStored
+    ? value > prevStored.value
+      ? 'up'
+      : value < prevStored.value
+        ? 'down'
+        : 'flat'
+    : 'flat';
+
+  const indexObj: MarketIndex = {
+    id: seed.id,
+    name: seed.name,
+    market: seed.market,
+    value,
+    prevClose,
+    change,
+    changePct,
+    tickDir,
+  };
+  lastKnownIndices.set(seed.id, indexObj);
+  return indexObj;
+}
+
+const app = express();
+app.disable('x-powered-by');
+
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  next();
+});
+
+app.get('/api/health', (_req, res) => {
+  res.json({ ok: true });
+});
+
+app.get('/api/market/quotes', async (req, res) => {
+  const rawMarket = String(req.query.market ?? 'NSE').toUpperCase() as MarketCode;
+  if (!VALID_MARKETS.has(rawMarket)) {
+    res.status(400).json({ error: 'Invalid market parameter. Use NSE or US.' });
+    return;
+  }
+
+  const cached = quotesCache.get(rawMarket);
+  const forceRefresh = req.query.force === '1';
+  if (!forceRefresh && cached && cached.expiresAt > Date.now()) {
+    res.json(cached.data);
+    return;
+  }
+
+  // Share a single in-flight batch fetch across concurrent requests
+  let pending = !forceRefresh ? inFlightQuotes.get(rawMarket) : undefined;
+  if (!pending) {
+    pending = (async (): Promise<MarketQuotesResponse> => {
+      const targetStocks = STOCK_SEEDS.filter((s) => s.market === rawMarket);
+      const targetIndices = INDEX_SEEDS.filter((i) => i.market === rawMarket);
+
+      let latestExchangeTime: number | null = null;
+      let failedCount = 0;
+
+      const [stockResults, indexResults] = await Promise.all([
+        runWithConcurrency(targetStocks, 20, async (seed) => {
+          const data = await fetchYahooChart(seed.yahooSymbol, '5m', '5d');
+          const mt = data.meta?.regularMarketTime;
+          if (typeof mt === 'number' && (latestExchangeTime === null || mt > latestExchangeTime)) {
+            latestExchangeTime = mt;
+          }
+          return buildLiveStock(seed, data);
+        }),
+        runWithConcurrency(targetIndices, 4, async (seed) => {
+          const data = await fetchYahooChart(seed.yahooSymbol, '5m', '1d');
+          return buildLiveIndex(seed, data);
+        }),
+      ]);
+
+      const stocks: StockQuote[] = [];
+      stockResults.forEach((r, idx) => {
+        if (r.status === 'fulfilled') {
+          stocks.push(r.value);
+        } else {
+          failedCount += 1;
+          const fallback = lastKnownStocks.get(`${rawMarket}:${targetStocks[idx].symbol}`);
+          if (fallback) stocks.push(fallback);
+        }
+      });
+
+      const indices: MarketIndex[] = [];
+      indexResults.forEach((r, idx) => {
+        if (r.status === 'fulfilled') {
+          indices.push(r.value);
+        } else {
+          failedCount += 1;
+          const fallback = lastKnownIndices.get(targetIndices[idx].id);
+          if (fallback) indices.push(fallback);
+        }
+      });
+
+      if (stocks.length === 0) {
+        throw new Error('Unable to fetch live quotes from market data provider.');
+      }
+
+      const payload: MarketQuotesResponse = {
+        market: rawMarket,
+        source: 'yahoo_finance',
+        fetchedAt: Date.now(),
+        exchangeTime: latestExchangeTime,
+        partial: failedCount > 0,
+        failedCount,
+        indices,
+        stocks,
+      };
+
+      quotesCache.set(rawMarket, {
+        data: payload,
+        expiresAt: Date.now() + QUOTES_TTL_MS,
+      });
+
+      return payload;
+    })();
+
+    inFlightQuotes.set(rawMarket, pending);
+    pending.finally(() => {
+      if (inFlightQuotes.get(rawMarket) === pending) {
+        inFlightQuotes.delete(rawMarket);
+      }
+    });
+  }
+
+  try {
+    const payload = await pending;
+    res.json(payload);
+  } catch (err) {
+    res.status(502).json({
+      error: err instanceof Error ? err.message : 'Unable to fetch live quotes from market data provider.',
+    });
+  }
+});
+
+app.get('/api/market/chart', async (req, res) => {
+  const rawMarket = String(req.query.market ?? 'NSE').toUpperCase() as MarketCode;
+  const rawSymbol = String(req.query.symbol ?? '').toUpperCase().trim();
+  const rawTimeframe = String(req.query.timeframe ?? '5m') as Timeframe;
+
+  if (!VALID_MARKETS.has(rawMarket)) {
+    res.status(400).json({ error: 'Invalid market parameter.' });
+    return;
+  }
+  if (!VALID_TIMEFRAMES.has(rawTimeframe)) {
+    res.status(400).json({ error: 'Invalid timeframe parameter.' });
+    return;
+  }
+
+  const seed = STOCK_BY_KEY.get(`${rawMarket}:${rawSymbol}`);
+  if (!seed) {
+    res.status(404).json({ error: 'Symbol not found in market catalog.' });
+    return;
+  }
+
+  const cacheKey = `${rawMarket}:${rawSymbol}:${rawTimeframe}`;
+  const cached = chartCache.get(cacheKey);
+  if (req.query.force !== '1' && cached && cached.expiresAt > Date.now()) {
+    res.json(cached.data);
+    return;
+  }
+
+  try {
+    const query = TIMEFRAME_QUERY[rawTimeframe];
+    const result = await fetchYahooChart(seed.yahooSymbol, query.interval, query.range);
+    const candles = parseCandles(result.timestamp, result.indicators?.quote?.[0], 96);
+    const meta = result.meta!;
+    const lastClose = candles[candles.length - 1]?.close ?? seed.basePrice;
+    const price = round2(
+      typeof meta.regularMarketPrice === 'number' ? meta.regularMarketPrice : lastClose,
+    );
+    const prevClose = round2(
+      typeof meta.previousClose === 'number' && meta.previousClose > 0
+        ? meta.previousClose
+        : typeof meta.chartPreviousClose === 'number' && meta.chartPreviousClose > 0
+          ? meta.chartPreviousClose
+          : seed.prevClose,
+    );
+
+    const payload: MarketChartResponse = {
+      symbol: seed.symbol,
+      market: seed.market,
+      timeframe: rawTimeframe,
+      source: 'yahoo_finance',
+      fetchedAt: Date.now(),
+      exchangeTime: typeof meta.regularMarketTime === 'number' ? meta.regularMarketTime : null,
+      candles,
+      price,
+      prevClose,
+    };
+
+    chartCache.set(cacheKey, {
+      data: payload,
+      expiresAt: Date.now() + CHART_TTL_MS,
+    });
+
+    res.json(payload);
+  } catch {
+    res.status(502).json({ error: 'Failed to load live chart candles.' });
+  }
+});
+
+// ----- Live NSE Option Chain / Change in OI & Futures Buildup (Groww public feed) -----
+const GROWW_HOST = 'https://groww.in';
+const GROWW_HEADERS = {
+  'User-Agent':
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+  Accept: 'application/json',
+  Referer: 'https://groww.in/',
+};
+
+const GROWW_INDEX_SLUGS: Record<string, string> = {
+  NIFTY: 'nifty',
+  'NIFTY 50': 'nifty',
+  NIFTY50: 'nifty',
+  BANKNIFTY: 'nifty-bank',
+  'NIFTY BANK': 'nifty-bank',
+  FINNIFTY: 'nifty-financial-services',
+  SENSEX: 'sp-bse-sensex',
+};
+
+const OI_TTL_MS = 20_000;
+const OI_SUMMARY_TTL_MS = 45_000;
+const SYMBOL_RE = /^[A-Z0-9&-]{1,20}$/;
+const EXPIRY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+const growwSlugCache = new Map<string, string>();
+const oiCache = new Map<string, { data: OISnapshotResponse; expiresAt: number }>();
+const inFlightOI = new Map<string, Promise<OISnapshotResponse>>();
+
+async function resolveGrowwSlug(rawSymbol: string): Promise<string | null> {
+  const sym = rawSymbol.toUpperCase().trim();
+  if (GROWW_INDEX_SLUGS[sym]) return GROWW_INDEX_SLUGS[sym];
+  if (growwSlugCache.has(sym)) return growwSlugCache.get(sym)!;
+
+  const url = `${GROWW_HOST}/v1/api/search/v1/entity?app=false&entity_type=stocks&page=0&q=${encodeURIComponent(sym)}&size=5`;
+  const res = await fetch(url, {
+    headers: GROWW_HEADERS,
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+  });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    content?: { nse_scrip_code?: string | null; search_id?: string | null }[];
+  };
+  const items = Array.isArray(json.content) ? json.content : [];
+  const exact = items.find(
+    (item) => (item.nse_scrip_code ?? '').toUpperCase() === sym && item.search_id,
+  );
+  const slug = exact?.search_id ?? null;
+  if (slug) {
+    growwSlugCache.set(sym, slug);
+  }
+  return slug;
+}
+
+async function fetchLiveOISnapshot(
+  symbol: string,
+  expiry?: string,
+  force = false,
+): Promise<OISnapshotResponse> {
+  const normalizedSym = symbol.toUpperCase().trim();
+  const cacheKey = `${normalizedSym}:${expiry ?? 'current'}`;
+  const cached = oiCache.get(cacheKey);
+  if (!force && cached && cached.expiresAt > Date.now()) {
+    return cached.data;
+  }
+  const existing = inFlightOI.get(cacheKey);
+  if (existing) return existing;
+
+  const task = (async () => {
+    const slug = await resolveGrowwSlug(normalizedSym);
+    if (!slug) {
+      throw new Error(`No F&O derivatives mapping found for ${normalizedSym}.`);
+    }
+    const qs = expiry ? `?expiry=${encodeURIComponent(expiry)}` : '';
+    const url = `${GROWW_HOST}/v1/api/option_chain_service/v1/option_chain/derivatives/${encodeURIComponent(slug)}${qs}`;
+    const res = await fetch(url, {
+      headers: GROWW_HEADERS,
+      signal: AbortSignal.timeout(8_000),
+    });
+    if (!res.ok) {
+      throw new Error(`Derivatives feed returned HTTP ${res.status}`);
+    }
+    const raw = (await res.json()) as RawGrowwDerivativesPayload;
+    const snapshot = buildOISnapshot(normalizedSym, raw, Date.now(), 10);
+    oiCache.set(cacheKey, {
+      data: snapshot,
+      expiresAt: Date.now() + OI_TTL_MS,
+    });
+    return snapshot;
+  })();
+
+  inFlightOI.set(cacheKey, task);
+  try {
+    return await task;
+  } finally {
+    inFlightOI.delete(cacheKey);
+  }
+}
+
+app.get('/api/market/oi', async (req, res) => {
+  const rawSymbol = String(req.query.symbol ?? 'NIFTY').toUpperCase().trim();
+  const rawExpiry = req.query.expiry ? String(req.query.expiry).trim() : undefined;
+  const force = req.query.force === '1';
+
+  if (!SYMBOL_RE.test(rawSymbol)) {
+    res.status(400).json({ error: 'Invalid symbol parameter.' });
+    return;
+  }
+  if (rawExpiry && !EXPIRY_RE.test(rawExpiry)) {
+    res.status(400).json({ error: 'Invalid expiry format. Use YYYY-MM-DD.' });
+    return;
+  }
+
+  try {
+    const data = await fetchLiveOISnapshot(rawSymbol, rawExpiry, force);
+    res.json(data);
+  } catch (err) {
+    res.status(502).json({
+      error: err instanceof Error ? err.message : 'Unable to load live OI data.',
+    });
+  }
+});
+
+app.get('/api/market/oi-summary', async (req, res) => {
+  const rawList = String(req.query.symbols ?? '')
+    .split(',')
+    .map((s) => s.toUpperCase().trim())
+    .filter((s) => SYMBOL_RE.test(s));
+  const uniqueSymbols = Array.from(new Set(rawList)).slice(0, 10);
+
+  if (uniqueSymbols.length === 0) {
+    res.json({
+      source: 'groww_nse_fno',
+      fetchedAt: Date.now(),
+      items: [],
+    } satisfies OISummaryResponse);
+    return;
+  }
+
+  const settled = await runWithConcurrency<string, OISummaryItem>(
+    uniqueSymbols,
+    5,
+    async (sym) => {
+      try {
+        const cached = oiCache.get(`${sym}:current`);
+        const snap =
+          cached && cached.expiresAt + (OI_SUMMARY_TTL_MS - OI_TTL_MS) > Date.now()
+            ? cached.data
+            : await fetchLiveOISnapshot(sym);
+        const activeFut = snap.contracts.find((c) => c.oi > 0) ?? snap.contracts[0];
+        const atmRow = snap.strikes.find((r) => r.strike === snap.atmStrike);
+        return {
+          symbol: sym,
+          futuresOI: snap.futuresTotalOI,
+          futuresChgOI: snap.futuresChgOI,
+          futuresChgOIPct: snap.futuresChgOIPct,
+          spotChangePct: snap.spotChangePct,
+          buildup: snap.futuresBuildup,
+          pcr: snap.pcr,
+          totalCallChgOI: snap.totalCallChgOI,
+          totalPutChgOI: snap.totalPutChgOI,
+          available: snap.futuresTotalOI > 0 || snap.strikes.length > 0,
+          lotSize: snap.lotSize > 0 ? snap.lotSize : undefined,
+          currentExpiry: snap.currentExpiry || undefined,
+          atmStrike: snap.atmStrike > 0 ? snap.atmStrike : undefined,
+          nearFutureContract: activeFut?.contract || undefined,
+          nearFutureLtp: activeFut && activeFut.ltp > 0 ? activeFut.ltp : undefined,
+          nearFutureExpiry: activeFut?.expiry || undefined,
+          atmCallLtp: atmRow && atmRow.callLTP > 0 ? atmRow.callLTP : undefined,
+          atmPutLtp: atmRow && atmRow.putLTP > 0 ? atmRow.putLTP : undefined,
+        };
+      } catch {
+        return {
+          symbol: sym,
+          futuresOI: 0,
+          futuresChgOI: 0,
+          futuresChgOIPct: 0,
+          spotChangePct: 0,
+          buildup: 'Neutral',
+          pcr: 0,
+          totalCallChgOI: 0,
+          totalPutChgOI: 0,
+          available: false,
+        };
+      }
+    },
+  );
+
+  const items: OISummaryItem[] = settled
+    .filter((r): r is PromiseFulfilledResult<OISummaryItem> => r.status === 'fulfilled')
+    .map((r) => r.value);
+
+  res.json({
+    source: 'groww_nse_fno',
+    fetchedAt: Date.now(),
+    items,
+  } satisfies OISummaryResponse);
+});
+
+// ----- Live 5-Level NSE DOM / Market Depth (Cash & F&O Futures) -----
+const DEPTH_TTL_MS = 4_000;
+const depthCache = new Map<string, { data: MarketDepthResponse; expiresAt: number }>();
+const inFlightDepth = new Map<string, Promise<MarketDepthResponse>>();
+
+app.get('/api/market/depth', async (req, res) => {
+  const rawSymbol = String(req.query.symbol ?? 'RELIANCE').toUpperCase().trim();
+  const rawSegment = String(req.query.segment ?? '').toUpperCase().trim();
+  const rawContract = req.query.contract ? String(req.query.contract).toUpperCase().trim() : '';
+  const force = req.query.force === '1';
+
+  if (!SYMBOL_RE.test(rawSymbol)) {
+    res.status(400).json({ error: 'Invalid symbol parameter.' });
+    return;
+  }
+  if (rawContract && !SYMBOL_RE.test(rawContract)) {
+    res.status(400).json({ error: 'Invalid contract parameter.' });
+    return;
+  }
+
+  const isIndex = Boolean(GROWW_INDEX_SLUGS[rawSymbol]);
+  const segment: 'CASH' | 'FNO' =
+    isIndex || rawSegment === 'FNO' || Boolean(rawContract) ? 'FNO' : 'CASH';
+
+  const cacheKey = `${rawSymbol}:${segment}:${rawContract || 'auto'}`;
+  const cached = depthCache.get(cacheKey);
+  if (!force && cached && cached.expiresAt > Date.now()) {
+    res.json(cached.data);
+    return;
+  }
+
+  try {
+    let task = inFlightDepth.get(cacheKey);
+    if (!task) {
+      task = (async () => {
+        let bookTarget = rawSymbol;
+        let displayLabel = rawSymbol;
+
+        if (segment === 'FNO') {
+          if (rawContract) {
+            bookTarget = rawContract;
+            displayLabel = rawContract;
+          } else {
+            const snap = await fetchLiveOISnapshot(rawSymbol);
+            // Pick nearest active futures contract with positive OI (skip dead expired contract)
+            const activeContract =
+              snap.contracts.find((c) => c.oi > 0) ?? snap.contracts[0];
+            if (!activeContract?.contract) {
+              throw new Error(`No active futures contract found for ${rawSymbol}.`);
+            }
+            bookTarget = activeContract.contract;
+            displayLabel = activeContract.contract;
+          }
+        }
+
+        const basePath =
+          segment === 'FNO'
+            ? `${GROWW_HOST}/v1/api/stocks_fo_data/v1`
+            : `${GROWW_HOST}/v1/api/stocks_data/v1`;
+        const bookUrl = `${basePath}/tr_live_book/exchange/NSE/segment/${segment}/${encodeURIComponent(bookTarget)}/latest`;
+        const priceUrl = `${basePath}/tr_live_prices/exchange/NSE/segment/${segment}/${encodeURIComponent(bookTarget)}/latest`;
+
+        const [bookRes, priceRes] = await Promise.all([
+          fetch(bookUrl, { headers: GROWW_HEADERS, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) }),
+          fetch(priceUrl, { headers: GROWW_HEADERS, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) }),
+        ]);
+
+        if (!bookRes.ok) {
+          throw new Error(`Depth feed returned HTTP ${bookRes.status}`);
+        }
+        const rawBook = (await bookRes.json()) as RawGrowwDepthBook;
+        const rawPrice = priceRes.ok
+          ? ((await priceRes.json()) as RawGrowwLivePrice)
+          : null;
+
+        const snapshot = buildMarketDepthResponse(
+          rawSymbol,
+          displayLabel,
+          segment,
+          rawBook,
+          rawPrice,
+          Date.now(),
+        );
+        depthCache.set(cacheKey, {
+          data: snapshot,
+          expiresAt: Date.now() + DEPTH_TTL_MS,
+        });
+        return snapshot;
+      })();
+      inFlightDepth.set(cacheKey, task);
+    }
+
+    try {
+      const data = await task;
+      res.json(data);
+    } finally {
+      inFlightDepth.delete(cacheKey);
+    }
+  } catch (err) {
+    res.status(502).json({
+      error: err instanceof Error ? err.message : 'Unable to load live market depth.',
+    });
+  }
+});
+
+// ---- Forex Gold Futures, 5-Layer Order Book, Macro Sentiment & News ----
+interface GoldAssetConfig {
+  symbol: string;
+  label: string;
+  shortLabel: string;
+  unit: string;
+  relation: GoldRelationType;
+}
+
+const GOLD_PRIMARY_CONFIG: GoldAssetConfig = {
+  symbol: 'GC=F',
+  label: 'COMEX Gold Futures',
+  shortLabel: 'Gold Fut',
+  unit: '$',
+  relation: 'positive',
+};
+
+const GOLD_RELATED_CONFIGS: GoldAssetConfig[] = [
+  { symbol: 'DX-Y.NYB', label: 'US Dollar Index', shortLabel: 'DXY', unit: '', relation: 'inverse' },
+  { symbol: '^TNX', label: 'US 10Y Treasury Yield', shortLabel: 'US10Y', unit: '%', relation: 'inverse' },
+  { symbol: 'SI=F', label: 'COMEX Silver Futures', shortLabel: 'Silver', unit: '$', relation: 'positive' },
+  { symbol: 'GDX', label: 'Gold Miners ETF', shortLabel: 'GDX', unit: '$', relation: 'positive' },
+  { symbol: '^VIX', label: 'CBOE Volatility Index', shortLabel: 'VIX', unit: '', relation: 'safe_haven' },
+  { symbol: 'CL=F', label: 'WTI Crude Oil', shortLabel: 'WTI Oil', unit: '$', relation: 'inflation' },
+  { symbol: 'EURUSD=X', label: 'EUR / USD', shortLabel: 'EURUSD', unit: '', relation: 'positive' },
+  { symbol: 'INR=X', label: 'USD / INR', shortLabel: 'USDINR', unit: '₹', relation: 'fx' },
+  { symbol: '^GSPC', label: 'S&P 500 Index', shortLabel: 'SPX', unit: '', relation: 'inverse' },
+];
+
+const GOLD_ASSETS_TTL_MS = 20_000;
+const GOLD_DOM_TTL_MS = 4_000;
+const GOLD_NEWS_TTL_MS = 180_000;
+const XAU_SPOT_TTL_MS = 3_000;
+const XAU_CANDLES_TTL_MS = 20_000;
+const OKX_XAU_CT_VAL = 0.001; // 1 OKX XAU-USDT-SWAP contract = 0.001 troy oz
+
+let goldAssetsCache: {
+  expiresAt: number;
+  gold: GoldAssetQuote | null;
+  candles: GoldIntradayPoint[];
+  related: GoldAssetQuote[];
+  partial: boolean;
+} | null = null;
+const goldDomCache = new Map<GoldVenueCode, { expiresAt: number; book: GoldOrderBook }>();
+let goldNewsCache: { expiresAt: number; data: GoldNewsResponse } | null = null;
+let xauSpotCache: { expiresAt: number; spot: XauUsdSpotQuote } | null = null;
+let xauCandlesCache: { expiresAt: number; candles: GoldIntradayPoint[] } | null = null;
+
+function inferGoldImpact(relation: GoldRelationType, changePct: number): 'bullish' | 'bearish' | 'neutral' {
+  if (Math.abs(changePct) < 0.08) return 'neutral';
+  if (relation === 'inverse') return changePct < 0 ? 'bullish' : 'bearish';
+  if (relation === 'positive' || relation === 'safe_haven' || relation === 'inflation') {
+    return changePct > 0 ? 'bullish' : 'bearish';
+  }
+  // USD/INR rising makes INR gold costlier locally
+  return changePct > 0 ? 'bullish' : 'neutral';
+}
+
+interface YahooGoldChartPayload {
+  chart?: {
+    result?: Array<{
+      meta?: {
+        regularMarketPrice?: number;
+        chartPreviousClose?: number;
+        previousClose?: number;
+        regularMarketDayHigh?: number;
+        regularMarketDayLow?: number;
+      };
+      timestamp?: number[];
+      indicators?: {
+        quote?: Array<{
+          close?: Array<number | null>;
+        }>;
+      };
+    }>;
+  };
+}
+
+async function fetchYahooGoldAsset(
+  cfg: GoldAssetConfig,
+  withCandles = false,
+): Promise<{ quote: GoldAssetQuote; candles: GoldIntradayPoint[] }> {
+  const url = `${YAHOO_HOST}/v8/finance/chart/${encodeURIComponent(cfg.symbol)}?interval=5m&range=1d`;
+  const r = await fetch(url, {
+    headers: { 'User-Agent': 'Mozilla/5.0' },
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+  });
+  if (!r.ok) {
+    throw new Error(`Yahoo ${cfg.symbol} returned HTTP ${r.status}`);
+  }
+  const payload = (await r.json()) as YahooGoldChartPayload;
+  const result = payload.chart?.result?.[0];
+  const meta = result?.meta;
+  const price = Number(meta?.regularMarketPrice ?? 0);
+  if (!Number.isFinite(price) || price <= 0) {
+    throw new Error(`Invalid price for ${cfg.symbol}`);
+  }
+  const prevCloseRaw = Number(meta?.chartPreviousClose ?? meta?.previousClose ?? price);
+  const prevClose = Number.isFinite(prevCloseRaw) && prevCloseRaw > 0 ? prevCloseRaw : price;
+  const change = round2(price - prevClose);
+  const changePct = prevClose > 0 ? round2(((price - prevClose) / prevClose) * 100) : 0;
+
+  const tsArr = result?.timestamp ?? [];
+  const closes = result?.indicators?.quote?.[0]?.close ?? [];
+  const candles: GoldIntradayPoint[] = [];
+  const validCloses: number[] = [];
+  for (let i = 0; i < closes.length; i++) {
+    const c = closes[i];
+    if (typeof c === 'number' && Number.isFinite(c) && c > 0) {
+      validCloses.push(c);
+      if (withCandles && typeof tsArr[i] === 'number') {
+        candles.push({ time: tsArr[i], price: round2(c) });
+      }
+    }
+  }
+  const step = Math.max(1, Math.floor(validCloses.length / 24));
+  const sparkline = validCloses.filter((_, idx) => idx % step === 0).slice(-24);
+  const dayHigh = Number(meta?.regularMarketDayHigh ?? Math.max(...validCloses, price));
+  const dayLow = Number(meta?.regularMarketDayLow ?? Math.min(...validCloses, price));
+
+  return {
+    quote: {
+      symbol: cfg.symbol,
+      label: cfg.label,
+      shortLabel: cfg.shortLabel,
+      price,
+      prevClose,
+      change,
+      changePct,
+      dayHigh: Number.isFinite(dayHigh) ? dayHigh : price,
+      dayLow: Number.isFinite(dayLow) ? dayLow : price,
+      unit: cfg.unit,
+      relation: cfg.relation,
+      goldImpact: inferGoldImpact(cfg.relation, changePct),
+      sparkline,
+    },
+    candles,
+  };
+}
+
+async function fetchLiveGoldOrderBook(
+  venue: GoldVenueCode,
+  maxLevels = 5,
+): Promise<GoldOrderBook> {
+  if (venue === 'okx_xau') {
+    const sz = Math.max(5, Math.min(20, Math.round(maxLevels)));
+    const r = await fetch(
+      `https://www.okx.com/api/v5/market/books?instId=XAU-USDT-SWAP&sz=${sz}`,
+      { signal: AbortSignal.timeout(5000) },
+    );
+    if (!r.ok) throw new Error(`OKX XAU depth HTTP ${r.status}`);
+    const d = (await r.json()) as {
+      data?: Array<{ bids?: string[][]; asks?: string[][] }>;
+    };
+    const top = d.data?.[0];
+    const bids: RawBookTuple[] = (top?.bids ?? []).map((row) => ({
+      price: Number(row[0]),
+      qty: Number(row[1]) * OKX_XAU_CT_VAL,
+      orderCount: Number.isFinite(Number(row[3])) ? Number(row[3]) : null,
+    }));
+    const asks: RawBookTuple[] = (top?.asks ?? []).map((row) => ({
+      price: Number(row[0]),
+      qty: Number(row[1]) * OKX_XAU_CT_VAL,
+      orderCount: Number.isFinite(Number(row[3])) ? Number(row[3]) : null,
+    }));
+    return buildGoldOrderBook('okx_xau', bids, asks, Date.now(), sz);
+  }
+
+  if (venue === 'binance') {
+    const lim = Math.max(5, Math.min(10, Math.round(maxLevels)));
+    const r = await fetch(
+      `https://data-api.binance.vision/api/v3/depth?symbol=PAXGUSDT&limit=${lim}`,
+      { signal: AbortSignal.timeout(5000) },
+    );
+    if (!r.ok) throw new Error(`Binance depth HTTP ${r.status}`);
+    const d = (await r.json()) as { bids?: [string, string][]; asks?: [string, string][] };
+    const bids: RawBookTuple[] = (d.bids ?? []).map(([p, q]) => ({
+      price: Number(p),
+      qty: Number(q),
+    }));
+    const asks: RawBookTuple[] = (d.asks ?? []).map(([p, q]) => ({
+      price: Number(p),
+      qty: Number(q),
+    }));
+    return buildGoldOrderBook('binance', bids, asks, Date.now(), lim);
+  }
+
+  if (venue === 'kraken') {
+    const cnt = Math.max(5, Math.min(10, Math.round(maxLevels)));
+    const r = await fetch(
+      `https://api.kraken.com/0/public/Depth?pair=PAXGUSD&count=${cnt}`,
+      { signal: AbortSignal.timeout(5000) },
+    );
+    if (!r.ok) throw new Error(`Kraken depth HTTP ${r.status}`);
+    const d = (await r.json()) as {
+      result?: Record<string, { bids?: [string, string, number][]; asks?: [string, string, number][] }>;
+    };
+    const pairKey = Object.keys(d.result ?? {})[0];
+    const book = pairKey ? d.result?.[pairKey] : undefined;
+    const bids: RawBookTuple[] = (book?.bids ?? []).map(([p, q]) => ({
+      price: Number(p),
+      qty: Number(q),
+    }));
+    const asks: RawBookTuple[] = (book?.asks ?? []).map(([p, q]) => ({
+      price: Number(p),
+      qty: Number(q),
+    }));
+    return buildGoldOrderBook('kraken', bids, asks, Date.now(), cnt);
+  }
+
+  // OKX XAUT-USDT (Tether Gold 1:1 physical gold spot)
+  const sz = Math.max(5, Math.min(10, Math.round(maxLevels)));
+  const r = await fetch(
+    `https://www.okx.com/api/v5/market/books?instId=XAUT-USDT&sz=${sz}`,
+    { signal: AbortSignal.timeout(5000) },
+  );
+  if (!r.ok) throw new Error(`OKX depth HTTP ${r.status}`);
+  const d = (await r.json()) as {
+    data?: Array<{ bids?: string[][]; asks?: string[][] }>;
+  };
+  const top = d.data?.[0];
+  const bids: RawBookTuple[] = (top?.bids ?? []).map((row) => ({
+    price: Number(row[0]),
+    qty: Number(row[1]),
+    orderCount: Number.isFinite(Number(row[3])) ? Number(row[3]) : null,
+  }));
+  const asks: RawBookTuple[] = (top?.asks ?? []).map((row) => ({
+    price: Number(row[0]),
+    qty: Number(row[1]),
+    orderCount: Number.isFinite(Number(row[3])) ? Number(row[3]) : null,
+  }));
+  return buildGoldOrderBook('okx', bids, asks, Date.now(), sz);
+}
+
+interface SwissquoteEntry {
+  spreadProfilePrices?: Array<{
+    spreadProfile?: string;
+    bid?: number;
+    ask?: number;
+  }>;
+  ts?: number;
+}
+
+interface OkxTickerPayload {
+  data?: Array<{
+    last?: string;
+    bidPx?: string;
+    askPx?: string;
+    open24h?: string;
+    high24h?: string;
+    low24h?: string;
+    volCcy24h?: string;
+    sodUtc0?: string;
+    ts?: string;
+  }>;
+}
+
+async function fetchXauUsdSpotQuote(force = false): Promise<XauUsdSpotQuote | null> {
+  const now = Date.now();
+  if (!force && xauSpotCache && xauSpotCache.expiresAt > now) {
+    return xauSpotCache.spot;
+  }
+
+  const [sqRes, okxRes] = await Promise.allSettled([
+    fetch('https://forex-data-feed.swissquote.com/public-quotes/bboquotes/instrument/XAU/USD', {
+      signal: AbortSignal.timeout(4500),
+    }).then(async (r) => {
+      if (!r.ok) throw new Error(`Swissquote HTTP ${r.status}`);
+      return (await r.json()) as SwissquoteEntry[];
+    }),
+    fetch('https://www.okx.com/api/v5/market/ticker?instId=XAU-USDT-SWAP', {
+      signal: AbortSignal.timeout(4500),
+    }).then(async (r) => {
+      if (!r.ok) throw new Error(`OKX ticker HTTP ${r.status}`);
+      return (await r.json()) as OkxTickerPayload;
+    }),
+  ]);
+
+  const ticker = okxRes.status === 'fulfilled' ? okxRes.value.data?.[0] : undefined;
+  const profilesByName = new Map<string, XauUsdSpreadProfile>();
+  let sqTs = 0;
+
+  if (sqRes.status === 'fulfilled' && Array.isArray(sqRes.value)) {
+    for (const entry of sqRes.value) {
+      if (typeof entry.ts === 'number' && entry.ts > sqTs) sqTs = entry.ts;
+      for (const p of entry.spreadProfilePrices ?? []) {
+        const name = String(p.spreadProfile ?? '').toLowerCase().trim();
+        const bid = Number(p.bid ?? 0);
+        const ask = Number(p.ask ?? 0);
+        if (!name || !Number.isFinite(bid) || !Number.isFinite(ask) || bid <= 0 || ask < bid) {
+          continue;
+        }
+        const spread = round2(ask - bid);
+        const mid = (bid + ask) / 2;
+        const spreadBps = mid > 0 ? round2((spread / mid) * 10_000) : 0;
+        const prev = profilesByName.get(name);
+        if (!prev || spread < prev.spread) {
+          profilesByName.set(name, {
+            profile: name,
+            bid: round2(bid),
+            ask: round2(ask),
+            spread,
+            spreadBps,
+          });
+        }
+      }
+    }
+  }
+
+  const order = ['elite', 'prime', 'premium', 'standard'];
+  const profiles = Array.from(profilesByName.values()).sort((a, b) => {
+    const ia = order.indexOf(a.profile);
+    const ib = order.indexOf(b.profile);
+    return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+  });
+
+  const bestProfile = profiles[0] ?? null;
+  const tkLast = Number(ticker?.last ?? 0);
+  const tkBid = Number(ticker?.bidPx ?? 0);
+  const tkAsk = Number(ticker?.askPx ?? 0);
+  const open24h = Number(ticker?.open24h ?? 0);
+  const high24h = Number(ticker?.high24h ?? 0);
+  const low24h = Number(ticker?.low24h ?? 0);
+  const volCcy24h = Number(ticker?.volCcy24h ?? 0);
+  const sodUtc0 = Number(ticker?.sodUtc0 ?? 0);
+
+  let bid = bestProfile?.bid ?? tkBid;
+  let ask = bestProfile?.ask ?? tkAsk;
+  if (!(bid > 0) || !(ask >= bid)) {
+    return xauSpotCache?.spot ?? null;
+  }
+  const price = round2((bid + ask) / 2);
+  const spread = round2(ask - bid);
+  const spreadBps = price > 0 ? round2((spread / price) * 10_000) : 0;
+
+  // Use Swissquote basis-adjusted day open/high/low when available so change % stays honest
+  const refOpen =
+    sodUtc0 > 0
+      ? sodUtc0
+      : open24h > 0
+        ? open24h
+        : tkLast > 0
+          ? tkLast
+          : price;
+  const change = round2(price - refOpen);
+  const changePct = refOpen > 0 ? round2((change / refOpen) * 100) : 0;
+  const basisDelta = tkLast > 0 ? price - tkLast : 0;
+  const dayHigh = round2(high24h > 0 ? Math.max(price, high24h + basisDelta) : price);
+  const dayLow = round2(low24h > 0 ? Math.min(price, low24h + basisDelta) : price);
+
+  const spot: XauUsdSpotQuote = {
+    symbol: 'XAUUSD',
+    source: bestProfile ? 'swissquote' : 'okx_perp',
+    price,
+    bid: round2(bid),
+    ask: round2(ask),
+    spread,
+    spreadBps,
+    prevClose: round2(refOpen),
+    open24h: round2(open24h > 0 ? open24h : refOpen),
+    dayHigh,
+    dayLow,
+    change,
+    changePct,
+    volume24hOz: Number.isFinite(volCcy24h) && volCcy24h > 0 ? Math.round(volCcy24h) : 0,
+    updatedAt: sqTs > 0 ? sqTs : Date.now(),
+    profiles,
+  };
+
+  xauSpotCache = { expiresAt: Date.now() + XAU_SPOT_TTL_MS, spot };
+  return spot;
+}
+
+async function fetchXauUsdCandles(force = false): Promise<GoldIntradayPoint[]> {
+  const now = Date.now();
+  if (!force && xauCandlesCache && xauCandlesCache.expiresAt > now) {
+    return xauCandlesCache.candles;
+  }
+  const r = await fetch(
+    'https://www.okx.com/api/v5/market/candles?instId=XAU-USDT-SWAP&bar=5m&limit=72',
+    { signal: AbortSignal.timeout(5000) },
+  );
+  if (!r.ok) {
+    return xauCandlesCache?.candles ?? [];
+  }
+  const payload = (await r.json()) as { data?: string[][] };
+  const rows = Array.isArray(payload.data) ? payload.data : [];
+  const candles: GoldIntradayPoint[] = rows
+    .map((row) => ({
+      time: Math.floor(Number(row[0]) / 1000),
+      price: round2(Number(row[4])),
+    }))
+    .filter((pt) => Number.isFinite(pt.time) && pt.time > 0 && Number.isFinite(pt.price) && pt.price > 0)
+    .sort((a, b) => a.time - b.time);
+
+  if (candles.length > 0) {
+    xauCandlesCache = { expiresAt: Date.now() + XAU_CANDLES_TTL_MS, candles };
+  }
+  return candles;
+}
+
+async function getGoldAssetsCached(force = false) {
+  const now = Date.now();
+  if (!force && goldAssetsCache && goldAssetsCache.expiresAt > now) {
+    return goldAssetsCache;
+  }
+  const [primaryRes, ...relRes] = await Promise.allSettled([
+    fetchYahooGoldAsset(GOLD_PRIMARY_CONFIG, true),
+    ...GOLD_RELATED_CONFIGS.map((cfg) => fetchYahooGoldAsset(cfg, false)),
+  ]);
+  const gold = primaryRes.status === 'fulfilled' ? primaryRes.value.quote : null;
+  const candles = primaryRes.status === 'fulfilled' ? primaryRes.value.candles : [];
+  const related: GoldAssetQuote[] = [];
+  let failed = primaryRes.status === 'rejected' ? 1 : 0;
+  for (const r of relRes) {
+    if (r.status === 'fulfilled') related.push(r.value.quote);
+    else failed++;
+  }
+  const next = {
+    expiresAt: Date.now() + GOLD_ASSETS_TTL_MS,
+    gold,
+    candles,
+    related,
+    partial: failed > 0,
+  };
+  goldAssetsCache = next;
+  return next;
+}
+
+app.get('/api/market/gold', async (req, res) => {
+  const rawVenue = String(req.query.venue ?? 'binance').toLowerCase().trim();
+  const venue: GoldVenueCode =
+    rawVenue === 'kraken' || rawVenue === 'okx' || rawVenue === 'okx_xau'
+      ? rawVenue
+      : 'binance';
+  const force = req.query.force === '1';
+  const now = Date.now();
+  const maxLevels = venue === 'okx_xau' ? 10 : 5;
+
+  try {
+    const assetsPromise = getGoldAssetsCached(force);
+    const cachedBook = goldDomCache.get(venue);
+    const bookPromise =
+      !force && cachedBook && cachedBook.expiresAt > now
+        ? Promise.resolve(cachedBook.book)
+        : fetchLiveGoldOrderBook(venue, maxLevels)
+            .then((book) => {
+              goldDomCache.set(venue, { expiresAt: Date.now() + GOLD_DOM_TTL_MS, book });
+              return book;
+            })
+            .catch(() => cachedBook?.book ?? buildGoldOrderBook(venue, [], [], Date.now(), maxLevels));
+    const spotPromise = fetchXauUsdSpotQuote(false).catch(() => xauSpotCache?.spot ?? null);
+
+    const [assets, orderBook, xauSpot] = await Promise.all([assetsPromise, bookPromise, spotPromise]);
+    const newsScore = goldNewsCache?.data.newsSentimentScore ?? 0;
+    const sentiment = computeGoldSentiment(assets.gold, assets.related, orderBook, newsScore);
+
+    res.json({
+      source: 'yahoo_finance+live_book',
+      fetchedAt: Date.now(),
+      gold: assets.gold,
+      xauSpot,
+      goldCandles: assets.candles,
+      orderBook,
+      relatedAssets: assets.related,
+      sentiment,
+      partial: assets.partial,
+    } satisfies GoldDeskResponse);
+  } catch (err) {
+    res.status(502).json({
+      error: err instanceof Error ? err.message : 'Unable to load gold market data.',
+    });
+  }
+});
+
+app.get('/api/market/xauusd', async (req, res) => {
+  const rawVenue = String(req.query.venue ?? 'okx_xau').toLowerCase().trim();
+  const venue: GoldVenueCode =
+    rawVenue === 'kraken' || rawVenue === 'okx' || rawVenue === 'binance'
+      ? rawVenue
+      : 'okx_xau';
+  const force = req.query.force === '1';
+  const now = Date.now();
+  const maxLevels = venue === 'okx_xau' ? 10 : 5;
+
+  try {
+    const cachedBook = goldDomCache.get(venue);
+    const bookPromise =
+      !force && cachedBook && cachedBook.expiresAt > now
+        ? Promise.resolve(cachedBook.book)
+        : fetchLiveGoldOrderBook(venue, maxLevels)
+            .then((book) => {
+              goldDomCache.set(venue, { expiresAt: Date.now() + GOLD_DOM_TTL_MS, book });
+              return book;
+            })
+            .catch(() => cachedBook?.book ?? buildGoldOrderBook(venue, [], [], Date.now(), maxLevels));
+
+    const [spot, candles, orderBook, assets] = await Promise.all([
+      fetchXauUsdSpotQuote(force).catch(() => xauSpotCache?.spot ?? null),
+      fetchXauUsdCandles(force).catch(() => xauCandlesCache?.candles ?? []),
+      bookPromise,
+      getGoldAssetsCached(false).catch(() => ({
+        expiresAt: 0,
+        gold: null,
+        candles: [],
+        related: [] as GoldAssetQuote[],
+        partial: true,
+      })),
+    ]);
+
+    const spotAsGoldQuote: GoldAssetQuote | null = spot
+      ? {
+          symbol: 'XAUUSD',
+          label: 'Spot Gold / US Dollar',
+          shortLabel: 'XAU/USD',
+          price: spot.price,
+          prevClose: spot.prevClose,
+          change: spot.change,
+          changePct: spot.changePct,
+          dayHigh: spot.dayHigh,
+          dayLow: spot.dayLow,
+          unit: '$',
+          relation: 'positive',
+          goldImpact: spot.changePct > 0.08 ? 'bullish' : spot.changePct < -0.08 ? 'bearish' : 'neutral',
+          sparkline: candles.slice(-24).map((c) => c.price),
+        }
+      : null;
+
+    const newsScore = goldNewsCache?.data.newsSentimentScore ?? 0;
+    const sentiment = computeGoldSentiment(spotAsGoldQuote ?? assets.gold, assets.related, orderBook, newsScore);
+    const futuresPrice = assets.gold?.price ?? null;
+    const basisVsFutures =
+      spot && futuresPrice !== null ? round2(futuresPrice - spot.price) : null;
+
+    res.json({
+      source: 'swissquote+okx_dom',
+      fetchedAt: Date.now(),
+      spot,
+      futuresPrice,
+      basisVsFutures,
+      candles,
+      orderBook,
+      relatedAssets: assets.related,
+      sentiment,
+      partial: assets.partial || !spot,
+    } satisfies XauUsdResponse);
+  } catch (err) {
+    res.status(502).json({
+      error: err instanceof Error ? err.message : 'Unable to load XAUUSD spot & DOM data.',
+    });
+  }
+});
+
+app.get('/api/market/gold-news', async (req, res) => {
+  const force = req.query.force === '1';
+  if (!force && goldNewsCache && goldNewsCache.expiresAt > Date.now()) {
+    res.json(goldNewsCache.data);
+    return;
+  }
+
+  try {
+    const [calRes, gnewsGoldRes, gnewsMacroRes, yahooRssRes] = await Promise.allSettled([
+      fetch('https://nfs.faireconomy.media/ff_calendar_thisweek.json', {
+        headers: { 'User-Agent': 'Mozilla/5.0' },
+        signal: AbortSignal.timeout(7000),
+      }).then(async (r) => {
+        if (!r.ok) throw new Error(`Calendar HTTP ${r.status}`);
+        return (await r.json()) as RawCalendarEvent[];
+      }),
+      fetch(
+        'https://news.google.com/rss/search?q=gold+price+OR+XAUUSD+OR+COMEX+gold&hl=en-US&gl=US&ceid=US:en',
+        { headers: { 'User-Agent': 'Mozilla/5.0' }, signal: AbortSignal.timeout(7000) },
+      ).then(async (r) => {
+        if (!r.ok) throw new Error(`GNews Gold HTTP ${r.status}`);
+        return r.text();
+      }),
+      fetch(
+        'https://news.google.com/rss/search?q=(FOMC+OR+%22Fed+speech%22+OR+Powell+OR+CPI+OR+inflation+OR+NFP+OR+%22nonfarm+payrolls%22)+gold&hl=en-US&gl=US&ceid=US:en',
+        { headers: { 'User-Agent': 'Mozilla/5.0' }, signal: AbortSignal.timeout(7000) },
+      ).then(async (r) => {
+        if (!r.ok) throw new Error(`GNews Macro HTTP ${r.status}`);
+        return r.text();
+      }),
+      fetch(
+        'https://feeds.finance.yahoo.com/rss/2.0/headline?s=GC=F,GLD,DX-Y.NYB&region=US&lang=en-US',
+        { headers: { 'User-Agent': 'Mozilla/5.0' }, signal: AbortSignal.timeout(7000) },
+      ).then(async (r) => {
+        if (!r.ok) throw new Error(`Yahoo RSS HTTP ${r.status}`);
+        return r.text();
+      }),
+    ]);
+
+    const calendar =
+      calRes.status === 'fulfilled' && Array.isArray(calRes.value)
+        ? normalizeMacroCalendar(calRes.value)
+        : [];
+
+    const combined: GoldNewsItem[] = [];
+    if (gnewsMacroRes.status === 'fulfilled') {
+      combined.push(...parseRssItems(gnewsMacroRes.value, 'Google News', 14));
+    }
+    if (gnewsGoldRes.status === 'fulfilled') {
+      combined.push(...parseRssItems(gnewsGoldRes.value, 'Google News', 12));
+    }
+    if (yahooRssRes.status === 'fulfilled') {
+      combined.push(...parseRssItems(yahooRssRes.value, 'Yahoo Finance', 10));
+    }
+
+    const noiseRe = /^(value per security|bc-gold futures|live spot rate|daily market summary)$/i;
+
+    // Deduplicate headlines by normalized prefix and drop wire stubs
+    const seen = new Set<string>();
+    const news = combined
+      .filter((item) => {
+        const cleanTitle = item.title.trim();
+        if (cleanTitle.length < 18 || noiseRe.test(cleanTitle)) return false;
+        const key = cleanTitle.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 48);
+        if (!key || seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      })
+      .sort((a, b) => b.publishedAt - a.publishedAt)
+      .slice(0, 30);
+
+    const payload: GoldNewsResponse = {
+      fetchedAt: Date.now(),
+      calendar,
+      news,
+      newsSentimentScore: computeNewsSentimentScore(news),
+    };
+    goldNewsCache = { expiresAt: Date.now() + GOLD_NEWS_TTL_MS, data: payload };
+    res.json(payload);
+  } catch (err) {
+    res.status(502).json({
+      error: err instanceof Error ? err.message : 'Unable to load gold macro news.',
+    });
+  }
+});
+
+async function startServer() {
+  if (!IS_PROD) {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.resolve(__dirname, 'dist');
+    if (fs.existsSync(distDir)) {
+      app.use(express.static(distDir));
+      app.get('*', (_req, res) => {
+        res.sendFile(path.join(distDir, 'index.html'));
+      });
+    }
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`PulseGrid server running on http://localhost:${PORT}`);
+  });
+}
+
+void startServer();
