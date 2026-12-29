@@ -91,14 +91,14 @@ export function AuthButton({
           type="button"
           onClick={onSignIn}
           disabled={signingIn}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111827] text-slate-800 dark:text-slate-100 hover:border-blue-500/70 hover:bg-slate-50 dark:hover:bg-slate-800/80 transition-colors whitespace-nowrap shrink-0 disabled:opacity-60"
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F1725] text-slate-800 dark:text-slate-100 hover:border-blue-500/70 hover:bg-slate-50 dark:hover:bg-slate-800/80 transition-colors whitespace-nowrap shrink-0 disabled:opacity-60"
           title="Sign in with Google to save your trades, alerts, and watchlist"
         >
           <GoogleMark />
           <span>{signingIn ? 'Signing in...' : 'Sign in'}</span>
         </button>
         {authError && (
-          <div className="absolute right-0 top-10 z-50 w-72 rounded-md border border-rose-300 dark:border-rose-900 bg-white dark:bg-[#111827] p-2.5 text-[11px] text-rose-700 dark:text-rose-300 shadow-lg">
+          <div className="absolute right-0 top-10 z-50 w-72 rounded-md border border-rose-300 dark:border-rose-900 bg-white dark:bg-[#0F1725] p-2.5 text-[11px] text-rose-700 dark:text-rose-300 shadow-lg">
             {authError}
           </div>
         )}
@@ -116,7 +116,7 @@ export function AuthButton({
         onClick={() => setMenuOpen((o) => !o)}
         aria-expanded={menuOpen}
         aria-haspopup="menu"
-        className="inline-flex items-center gap-2 pl-1.5 pr-2.5 py-1 text-xs font-medium rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111827] text-slate-800 dark:text-slate-100 hover:border-blue-500/70 transition-colors whitespace-nowrap shrink-0"
+        className="inline-flex items-center gap-2 pl-1.5 pr-2.5 py-1 text-xs font-medium rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F1725] text-slate-800 dark:text-slate-100 hover:border-blue-500/70 transition-colors whitespace-nowrap shrink-0"
       >
         {user.photoURL && !imgFailed ? (
           <img
@@ -137,7 +137,7 @@ export function AuthButton({
       {menuOpen && (
         <div
           role="menu"
-          className="absolute right-0 top-10 z-50 w-64 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#111827] shadow-xl p-2 space-y-1.5"
+          className="absolute right-0 top-10 z-50 w-64 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0F1725] shadow-xl p-2 space-y-1.5"
         >
           <div className="px-2.5 py-2 border-b border-slate-200 dark:border-slate-800">
             <div className="text-xs font-semibold text-slate-900 dark:text-white truncate">

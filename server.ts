@@ -26,10 +26,12 @@ import type {
   OISummaryResponse,
   StockQuote,
   Timeframe,
+  XauUsdChartResponse,
   XauUsdResponse,
   XauUsdSpotQuote,
   XauUsdSpreadProfile,
 } from './src/types/market.ts';
+import { normalizeOkxXauCandles } from './src/utils/xauusdChart.ts';
 import {
   calculateATR,
   calculateEMA,
@@ -74,7 +76,7 @@ const IS_PROD = process.env.NODE_ENV === 'production';
 
 const YAHOO_HOST = 'https://query1.finance.yahoo.com';
 const REQUEST_HEADERS = {
-  'User-Agent': 'Mozilla/5.0 (compatible; PulseGridScreener/1.0)',
+  'User-Agent': 'Mozilla/5.0 (compatible; LiquidityObserver/1.0)',
   Accept: 'application/json',
 };
 
@@ -623,7 +625,21 @@ app.get('/api/market/chart', async (req, res) => {
 
     res.json(payload);
   } catch {
-    res.status(502).json({ error: 'Failed to load live chart candles.' });
+    if (cached) {
+      res.json(cached.data);
+      return;
+    }
+    res.json({
+      symbol: seed.symbol,
+      market: seed.market,
+      timeframe: rawTimeframe,
+      source: 'yahoo_finance',
+      fetchedAt: Date.now(),
+      exchangeTime: null,
+      candles: [],
+      price: seed.basePrice,
+      prevClose: seed.prevClose,
+    } satisfies MarketChartResponse);
   }
 });
 
@@ -977,6 +993,7 @@ const goldDomCache = new Map<GoldVenueCode, { expiresAt: number; book: GoldOrder
 let goldNewsCache: { expiresAt: number; data: GoldNewsResponse } | null = null;
 let xauSpotCache: { expiresAt: number; spot: XauUsdSpotQuote } | null = null;
 let xauCandlesCache: { expiresAt: number; candles: GoldIntradayPoint[] } | null = null;
+const xauOhlcvCache = new Map<Timeframe, { expiresAt: number; candles: Candle[] }>();
 
 function inferGoldImpact(relation: GoldRelationType, changePct: number): 'bullish' | 'bearish' | 'neutral' {
   if (Math.abs(changePct) < 0.08) return 'neutral';
@@ -1303,6 +1320,31 @@ async function fetchXauUsdSpotQuote(force = false): Promise<XauUsdSpotQuote | nu
   return spot;
 }
 
+async function fetchXauUsdOhlcvCandles(
+  timeframe: Timeframe,
+  force = false,
+): Promise<Candle[]> {
+  const now = Date.now();
+  const cached = xauOhlcvCache.get(timeframe);
+  if (!force && cached && cached.expiresAt > now) {
+    return cached.candles;
+  }
+  const ttlMs = timeframe === '1m' ? 5_000 : timeframe === '5m' ? 10_000 : 20_000;
+  const r = await fetch(
+    `https://www.okx.com/api/v5/market/candles?instId=XAU-USDT-SWAP&bar=${encodeURIComponent(timeframe)}&limit=120`,
+    { signal: AbortSignal.timeout(5500) },
+  );
+  if (!r.ok) {
+    return cached?.candles ?? [];
+  }
+  const payload = (await r.json()) as { data?: string[][] };
+  const candles = normalizeOkxXauCandles(Array.isArray(payload.data) ? payload.data : [], 120);
+  if (candles.length > 0) {
+    xauOhlcvCache.set(timeframe, { expiresAt: Date.now() + ttlMs, candles });
+  }
+  return candles;
+}
+
 async function fetchXauUsdCandles(force = false): Promise<GoldIntradayPoint[]> {
   const now = Date.now();
   if (!force && xauCandlesCache && xauCandlesCache.expiresAt > now) {
@@ -1479,6 +1521,31 @@ app.get('/api/market/xauusd', async (req, res) => {
   } catch (err) {
     res.status(502).json({
       error: err instanceof Error ? err.message : 'Unable to load XAUUSD spot & DOM data.',
+    });
+  }
+});
+
+app.get('/api/market/xauusd/chart', async (req, res) => {
+  const rawTf = String(req.query.tf ?? req.query.timeframe ?? '5m').trim() as Timeframe;
+  const timeframe: Timeframe = VALID_TIMEFRAMES.has(rawTf) ? rawTf : '5m';
+  const force = req.query.force === '1';
+
+  try {
+    const [candles, spot] = await Promise.all([
+      fetchXauUsdOhlcvCandles(timeframe, force),
+      fetchXauUsdSpotQuote(force).catch(() => xauSpotCache?.spot ?? null),
+    ]);
+    res.json({
+      symbol: 'XAUUSD',
+      timeframe,
+      source: 'okx_xau_swap',
+      fetchedAt: Date.now(),
+      candles,
+      spot,
+    } satisfies XauUsdChartResponse);
+  } catch (err) {
+    res.status(502).json({
+      error: err instanceof Error ? err.message : 'Unable to load XAU/USD candlestick data.',
     });
   }
 });
@@ -1890,7 +1957,7 @@ app.get('/api/mt5/ea/download', (req, res) => {
   const settings = mt5Store.getSettings();
   const mq5 = buildMt5ExpertAdvisorMq5(origin, settings.magicNumber, settings.slippagePoints);
   res.setHeader('Content-Type', 'text/plain; charset=utf-8');
-  res.setHeader('Content-Disposition', 'attachment; filename="PulseGrid_MT5_Bridge.mq5"');
+  res.setHeader('Content-Disposition', 'attachment; filename="LiquidityObserver_MT5_Bridge.mq5"');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Cache-Control', 'no-store');
   res.send(mq5);
@@ -1942,7 +2009,7 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`PulseGrid server running on http://localhost:${PORT}`);
+    console.log(`Liquidity Observer server running on http://localhost:${PORT}`);
   });
 }
 

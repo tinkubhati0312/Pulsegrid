@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: pulsegrid-screener
+    name: liquidity-observer
     runtime: node
     plan: free
     region: singapore

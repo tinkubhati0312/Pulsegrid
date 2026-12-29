@@ -187,7 +187,7 @@ export function AlertModal({
         aria-modal="true"
         aria-labelledby="alert-modal-title"
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#111827] shadow-xl overflow-hidden"
+        className="w-full max-w-md rounded-lg border border-slate-200 dark:border-slate-700/90 bg-white dark:bg-[#0F1725] shadow-2xl overflow-hidden"
       >
         <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
           <div>
@@ -195,7 +195,7 @@ export function AlertModal({
               id="alert-modal-title"
               className="text-base font-semibold text-slate-900 dark:text-slate-100"
             >
-              {editingRule ? `Edit Alert for ${editingRule.symbol}` : 'Create Stock Alert'}
+              {editingRule ? `Edit Alert for ${editingRule.symbol}` : 'Create Price & Momentum Alert'}
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
               Triggers live toast, optional sound chime, and browser notification.
@@ -223,7 +223,7 @@ export function AlertModal({
               id="alert-symbol"
               value={symbol}
               onChange={(e) => setSymbol(e.target.value)}
-              className="w-full px-3 py-2 text-sm rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0D1320] text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className="w-full px-3 py-2 text-sm rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0A101B] text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
             >
               {stocks.map((s) => (
                 <option key={s.symbol} value={s.symbol}>
@@ -244,7 +244,7 @@ export function AlertModal({
               id="alert-condition"
               value={condition}
               onChange={(e) => handleConditionChange(e.target.value as AlertCondition)}
-              className="w-full px-3 py-2 text-sm rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0D1320] text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className="w-full px-3 py-2 text-sm rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0A101B] text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
             >
               {CONDITIONS.map((c) => (
                 <option key={c.value} value={c.value}>
@@ -272,7 +272,7 @@ export function AlertModal({
                   setError('');
                 }}
                 placeholder="e.g. 1325.00"
-                className="w-full px-3 py-2 text-sm font-mono-num rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0D1320] text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                className="w-full px-3 py-2 text-sm font-mono-num rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0A101B] text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
             </div>
 
@@ -291,7 +291,7 @@ export function AlertModal({
                 value={cooldownSec}
                 onChange={(e) => setCooldownSec(e.target.value)}
                 disabled={oneShot}
-                className="w-full px-3 py-2 text-sm font-mono-num rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0D1320] text-slate-900 dark:text-slate-100 disabled:opacity-50 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                className="w-full px-3 py-2 text-sm font-mono-num rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0A101B] text-slate-900 dark:text-slate-100 disabled:opacity-50 focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
             </div>
           </div>
@@ -325,7 +325,7 @@ export function AlertModal({
               value={note}
               onChange={(e) => setNote(e.target.value)}
               placeholder="e.g. Breakout above day high"
-              className="w-full px-3 py-2 text-sm rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0D1320] text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className="w-full px-3 py-2 text-sm rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0A101B] text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
             />
           </div>
 

@@ -56,7 +56,7 @@ export function XauUsdDomPanel({
   return (
     <section
       aria-label="Live XAUUSD order book depth of market"
-      className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-4 flex flex-col gap-3 h-full"
+      className="rounded-lg border border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-[#0F1725] p-4 flex flex-col gap-3 h-full shadow-2xs"
     >
       {/* Header */}
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -82,7 +82,7 @@ export function XauUsdDomPanel({
         <div
           role="group"
           aria-label="XAUUSD order book venue"
-          className="inline-flex flex-wrap items-center gap-0.5 p-0.5 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-100/80 dark:bg-[#0B0F17] self-start"
+          className="inline-flex flex-wrap items-center gap-0.5 p-0.5 rounded-md border border-slate-200 dark:border-slate-700/80 bg-slate-100/80 dark:bg-[#0A101B] self-start"
         >
           {DOM_VENUES.map((v) => {
             const active = venue === v.id;

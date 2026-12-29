@@ -168,15 +168,15 @@ export function LiveChart({
     const priceTop = padTop;
     const rsiTop = priceTop + priceHeight + gapH;
 
-    // Color palette matching institutional dark/light theme
-    const gridColor = isDark ? 'rgba(148,163,184,0.09)' : 'rgba(15,23,42,0.07)';
+    // Color palette matching Liquidity Observer obsidian dark / alabaster light theme
+    const gridColor = isDark ? 'rgba(148,163,184,0.08)' : 'rgba(15,23,42,0.06)';
     const axisText = isDark ? '#94A3B8' : '#64748B';
     const bullColor = isDark ? '#10B981' : '#059669';
-    const bearColor = isDark ? '#EF4444' : '#DC2626';
-    const bullVol = isDark ? 'rgba(16,185,129,0.28)' : 'rgba(5,150,105,0.22)';
-    const bearVol = isDark ? 'rgba(239,68,68,0.28)' : 'rgba(220,38,38,0.22)';
-    const crosshairColor = isDark ? 'rgba(148,163,184,0.55)' : 'rgba(71,85,105,0.5)';
-    const bgColor = isDark ? '#111827' : '#FFFFFF';
+    const bearColor = isDark ? '#F43F5E' : '#E11D48';
+    const bullVol = isDark ? 'rgba(16,185,129,0.26)' : 'rgba(5,150,105,0.20)';
+    const bearVol = isDark ? 'rgba(244,63,94,0.26)' : 'rgba(225,29,72,0.20)';
+    const crosshairColor = isDark ? 'rgba(148,163,184,0.5)' : 'rgba(71,85,105,0.45)';
+    const bgColor = isDark ? '#0F1725' : '#FFFFFF';
     const labelBg = isDark ? '#1E293B' : '#0F172A';
 
     ctx.fillStyle = bgColor;
@@ -487,7 +487,7 @@ export function LiveChart({
       ctx.stroke();
 
       ctx.fillStyle = axisText;
-      ctx.font = '10px "Plus Jakarta Sans", sans-serif';
+      ctx.font = '10px "Manrope", sans-serif';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'top';
       ctx.fillText(`RSI(14): ${stock.rsi.toFixed(1)}`, padLeft + 4, rsiTop - 2);
@@ -576,12 +576,12 @@ export function LiveChart({
   );
 
   return (
-    <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden flex flex-col">
+    <div className="bg-white dark:bg-[#0F1725] border border-slate-200/90 dark:border-slate-800/90 rounded-lg overflow-hidden flex flex-col">
       {/* Header row */}
-      <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-start justify-between gap-3">
+      <div className="px-4 py-3 border-b border-slate-200/80 dark:border-slate-800/80 flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <h2 className="text-base font-bold text-slate-900 dark:text-slate-100 tracking-tight whitespace-nowrap">
+            <h2 className={`text-base font-bold tracking-tight whitespace-nowrap ${stock.symbol === 'XAUUSD' ? 'text-amber-600 dark:text-amber-400' : 'text-slate-900 dark:text-slate-100'}`}>
               {stock.symbol}
             </h2>
             <span className="text-xs text-slate-500 dark:text-slate-400 truncate">
@@ -589,7 +589,7 @@ export function LiveChart({
             </span>
           </div>
           <div className="mt-1 flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-            <span>{stock.market}</span>
+            <span>{stock.symbol === 'XAUUSD' ? 'SPOT FX' : stock.market}</span>
             <span aria-hidden="true">·</span>
             <span>{stock.sector}</span>
             <span aria-hidden="true">·</span>
@@ -669,7 +669,7 @@ export function LiveChart({
       </div>
 
       {/* Timeframe + Overlays Toolbar */}
-      <div className="px-4 py-2 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 bg-slate-50/70 dark:bg-[#0D1320]">
+      <div className="px-4 py-2 border-b border-slate-200/80 dark:border-slate-800/80 flex flex-wrap items-center justify-between gap-2 bg-slate-50/80 dark:bg-[#0A101B]">
         <div
           className="flex items-center gap-0.5 bg-slate-200/70 dark:bg-slate-800/80 p-0.5 rounded-md"
           role="group"
@@ -682,7 +682,7 @@ export function LiveChart({
               onClick={() => onTimeframeChange(tf)}
               className={`px-2.5 py-1 text-xs font-mono-num font-medium rounded transition-colors whitespace-nowrap shrink-0 ${
                 timeframe === tf
-                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
+                  ? 'bg-white dark:bg-[#0F1725] text-slate-900 dark:text-white shadow-xs'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
               }`}
             >
@@ -719,7 +719,7 @@ export function LiveChart({
 
       {/* Live OHLC readout strip */}
       {activeCandle && (
-        <div className="px-4 py-1.5 flex items-center gap-x-3 text-[10.5px] font-mono-num text-slate-600 dark:text-slate-400 border-b border-slate-100 dark:border-slate-800/70 overflow-x-auto grid-scroll whitespace-nowrap">
+        <div className="px-4 py-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10.5px] font-mono-num text-slate-600 dark:text-slate-400 border-b border-slate-100 dark:border-slate-800/70">
           <span>
             O <strong className="text-slate-900 dark:text-slate-200">{activeCandle.open.toFixed(2)}</strong>
           </span>
@@ -746,12 +746,12 @@ export function LiveChart({
           </span>
           {overlays.vwap && (
             <span className="text-amber-600 dark:text-amber-400">
-              VWAP {stock.vwap.toFixed(1)}
+              VWAP {stock.vwap.toFixed(2)}
             </span>
           )}
           {overlays.ema20 && (
             <span className="text-blue-600 dark:text-blue-400">
-              E20 {stock.ema20.toFixed(1)}
+              E20 {stock.ema20.toFixed(2)}
             </span>
           )}
         </div>
@@ -760,12 +760,12 @@ export function LiveChart({
       {/* Interactive Canvas */}
       <div ref={containerRef} className="w-full relative select-none">
         {chartLoading && (
-          <div className="absolute top-2 left-3 z-10 text-[11px] font-medium text-blue-600 dark:text-blue-400 bg-white/85 dark:bg-[#111827]/85 px-2 py-0.5 rounded">
+          <div className="absolute top-2 left-3 z-10 text-[11px] font-medium text-blue-600 dark:text-blue-400 bg-white/90 dark:bg-[#0F1725]/90 px-2 py-0.5 rounded">
             Loading live {timeframe} bars...
           </div>
         )}
         {chartError && !chartLoading && (
-          <div className="absolute top-2 left-3 z-10 text-[11px] font-medium text-amber-600 dark:text-amber-400 bg-white/85 dark:bg-[#111827]/85 px-2 py-0.5 rounded">
+          <div className="absolute top-2 left-3 z-10 text-[11px] font-medium text-amber-600 dark:text-amber-400 bg-white/90 dark:bg-[#0F1725]/90 px-2 py-0.5 rounded">
             {chartError}
           </div>
         )}
@@ -788,7 +788,7 @@ export function LiveChart({
       </div>
 
       {/* Key intraday stats footer */}
-      <div className="px-4 py-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-[#0D1320] grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+      <div className="px-4 py-3 border-t border-slate-200/80 dark:border-slate-800/80 bg-slate-50/60 dark:bg-[#0A101B] grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
         <div>
           <div className="text-slate-500 dark:text-slate-400">Day Range</div>
           <div className="mt-1 flex items-center gap-2 font-mono-num text-slate-900 dark:text-slate-200">

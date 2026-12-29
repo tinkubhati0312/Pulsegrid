@@ -46,7 +46,7 @@ export function SectorHeatmap({ stats, onSelectSector }: SectorHeatmapProps) {
               key={stat.sector}
               type="button"
               onClick={() => onSelectSector(stat.sector)}
-              className="text-left p-5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] hover:border-blue-500/60 dark:hover:border-blue-500/60 transition-colors group"
+              className="text-left p-5 rounded-lg border border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-[#0F1725] hover:border-blue-500/60 dark:hover:border-blue-500/60 transition-colors group shadow-2xs"
             >
               <div className="flex items-start justify-between gap-2">
                 <div>

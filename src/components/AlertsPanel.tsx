@@ -118,7 +118,7 @@ export function AlertsPanel({
       </div>
 
       {/* Active Rules Table */}
-      <section className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
+      <section className="bg-white dark:bg-[#0F1725] border border-slate-200/90 dark:border-slate-800/90 rounded-lg overflow-hidden shadow-2xs">
         <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
           <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
             Active Alert Rules ({rules.length})
@@ -148,7 +148,7 @@ export function AlertsPanel({
           <div className="overflow-x-auto grid-scroll">
             <table className="w-full text-left border-collapse min-w-[680px]">
               <thead>
-                <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0D1320] text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                <tr className="border-b border-slate-200/80 dark:border-slate-800/80 bg-slate-50/80 dark:bg-[#0A101B] text-[11px] font-medium text-slate-500 dark:text-slate-400">
                   <th className="px-4 py-2.5">Symbol</th>
                   <th className="px-4 py-2.5">Condition</th>
                   <th className="px-4 py-2.5 text-right">Target</th>
@@ -267,7 +267,7 @@ export function AlertsPanel({
       </section>
 
       {/* Triggered History Log */}
-      <section className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
+      <section className="bg-white dark:bg-[#0F1725] border border-slate-200/90 dark:border-slate-800/90 rounded-lg overflow-hidden shadow-2xs">
         <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
           <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
             Triggered Notification Log ({history.length})

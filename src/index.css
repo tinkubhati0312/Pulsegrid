@@ -3,17 +3,42 @@
 
 @layer base {
   :root {
-    --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+    --font-sans: "Manrope", system-ui, -apple-system, sans-serif;
     --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+    --lo-canvas: #F3F5F9;
+    --lo-surface: #FFFFFF;
+    --lo-elevated: #F8FAFC;
+    --lo-border: #E2E8F0;
+    --lo-accent: #2563EB;
+    --lo-gold: #D97706;
+  }
+
+  .dark {
+    --lo-canvas: #060A11;
+    --lo-surface: #0F1725;
+    --lo-elevated: #0A101B;
+    --lo-border: rgba(30, 41, 59, 0.9);
+    --lo-accent: #3B82F6;
+    --lo-gold: #F59E0B;
   }
 
   html {
     font-family: var(--font-sans);
+    letter-spacing: 0.005em;
+    word-spacing: 0.04em;
   }
 
   body {
     font-family: var(--font-sans);
     overflow-x: hidden;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible {
+    outline: 2px solid var(--lo-accent);
+    outline-offset: 1px;
   }
 }
 
@@ -24,7 +49,7 @@
 
 @keyframes tickUpFlash {
   0% {
-    background-color: rgba(16, 185, 129, 0.24);
+    background-color: rgba(16, 185, 129, 0.22);
   }
   100% {
     background-color: transparent;
@@ -33,7 +58,7 @@
 
 @keyframes tickDownFlash {
   0% {
-    background-color: rgba(239, 68, 68, 0.24);
+    background-color: rgba(244, 63, 94, 0.22);
   }
   100% {
     background-color: transparent;
@@ -71,10 +96,10 @@
   }
 }
 
-/* Clean custom scrollbars for data grids */
+/* Clean custom scrollbars for institutional data grids */
 .grid-scroll::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
 }
 
 .grid-scroll::-webkit-scrollbar-track {

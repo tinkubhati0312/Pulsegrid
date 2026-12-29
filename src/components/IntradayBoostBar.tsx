@@ -38,8 +38,8 @@ export function IntradayBoostBar({
     items: StockQuote[],
     isBull: boolean,
   ) => (
-    <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
-      <div className="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0D1320] flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
+    <div className="bg-white dark:bg-[#0F1725] border border-slate-200/90 dark:border-slate-800/90 rounded-lg overflow-hidden shadow-2xs">
+      <div className="px-4 py-2.5 border-b border-slate-200/80 dark:border-slate-800/80 bg-slate-50/80 dark:bg-[#0A101B] flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
         <div className="flex items-center gap-1.5 min-w-0">
           {isBull ? (
             <ArrowUpRight className="w-4 h-4 text-emerald-500 shrink-0" aria-hidden="true" />
@@ -71,8 +71,8 @@ export function IntradayBoostBar({
                 onClick={() => onSelectSymbol(stock.symbol)}
                 className={`w-full px-4 py-2 flex items-center gap-3 text-left transition-colors ${
                   active
-                    ? 'bg-blue-50/70 dark:bg-blue-500/10'
-                    : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
+                    ? 'bg-blue-50/80 dark:bg-blue-500/12'
+                    : 'hover:bg-slate-50/90 dark:hover:bg-slate-800/35'
                 }`}
               >
                 <div className="w-24 shrink-0 min-w-0">

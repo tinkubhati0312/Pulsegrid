@@ -117,7 +117,7 @@ export function MarketDepthPanel({
   return (
     <section
       aria-label="Live 5-level DOM market depth"
-      className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] overflow-hidden"
+      className="rounded-lg border border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-[#0F1725] overflow-hidden shadow-2xs"
     >
       {/* Header */}
       <div className="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">

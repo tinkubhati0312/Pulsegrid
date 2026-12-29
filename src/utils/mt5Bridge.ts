@@ -53,11 +53,11 @@ export function cloneMt5Settings(settings: Mt5Settings): Mt5Settings {
 }
 
 export function sanitizeMt5Comment(raw: string | undefined): string {
-  const cleaned = String(raw ?? 'PulseGrid')
+  const cleaned = String(raw ?? 'LiquidityObs')
     .replace(/[^A-Za-z0-9 _.:/-]/g, '')
     .trim()
     .slice(0, 31);
-  return cleaned || 'PulseGrid';
+  return cleaned || 'LiquidityObs';
 }
 
 export function sanitizeMt5Symbol(raw: string | undefined): string {
@@ -319,7 +319,7 @@ export function validateMt5OrderInput(
       closeFraction,
       ticket,
       positionRef,
-      comment: sanitizeMt5Comment(input.comment ?? (isEmergencyClose ? 'PG_KILL_SWITCH' : 'PulseGrid')),
+      comment: sanitizeMt5Comment(input.comment ?? (isEmergencyClose ? 'LO_KILL_SWITCH' : 'LiquidityObs')),
       idempotencyKey,
       source,
     },
@@ -698,7 +698,7 @@ function num(value: unknown): number {
 
 /**
  * Generates a self-contained, zero-dependency MetaTrader 5 Expert Advisor (.mq5)
- * that polls PulseGrid via HTTPS WebRequest and executes queued orders locally.
+ * that polls Liquidity Observer via HTTPS WebRequest and executes queued orders locally.
  */
 export function buildMt5ExpertAdvisorMq5(
   rawBaseUrl: string | undefined,
@@ -710,17 +710,17 @@ export function buildMt5ExpertAdvisorMq5(
   const safeSlippage = Math.min(500, Math.max(0, Math.round(defaultSlippage)));
 
   return `//+------------------------------------------------------------------+
-//|                                       PulseGrid_MT5_Bridge.mq5   |
-//|   Direct HTTPS Bridge Expert Advisor for PulseGrid Auto-Pilot    |
+//|                              LiquidityObserver_MT5_Bridge.mq5    |
+//|   Direct HTTPS Bridge EA for Liquidity Observer Auto-Pilot       |
 //|   Paste your MT5_BRIDGE_SECRET in EA Inputs. Never share it.     |
 //+------------------------------------------------------------------+
-#property copyright "PulseGrid Terminal"
+#property copyright "Liquidity Observer"
 #property version   "1.00"
 #property strict
 
 #include <Trade\\Trade.mqh>
 
-input string InpServerUrl     = "${safeBaseUrl}"; // PulseGrid App Origin (add to WebRequest allowlist)
+input string InpServerUrl     = "${safeBaseUrl}"; // Liquidity Observer App Origin
 input string InpBridgeToken   = "";                // Must match server MT5_BRIDGE_SECRET
 input int    InpPollSeconds   = 2;                 // Poll interval (seconds, 1-15)
 input int    InpMagicNumber   = ${safeMagic};      // Default EA magic number
@@ -734,15 +734,15 @@ int OnInit()
 {
    if(StringLen(InpBridgeToken) < 8)
    {
-      Alert("PulseGrid MT5 Bridge: Enter InpBridgeToken matching MT5_BRIDGE_SECRET in EA Inputs.");
-      Print("PulseGrid MT5 Bridge: Missing or short InpBridgeToken.");
+      Alert("Liquidity Observer MT5 Bridge: Enter InpBridgeToken matching MT5_BRIDGE_SECRET in EA Inputs.");
+      Print("Liquidity Observer MT5 Bridge: Missing or short InpBridgeToken.");
       return(INIT_PARAMETERS_INCORRECT);
    }
    int interval = MathMax(1, MathMin(15, InpPollSeconds));
    g_trade.SetExpertMagicNumber(InpMagicNumber);
    g_trade.SetDeviationInPoints(InpMaxSlippage);
    EventSetTimer(interval);
-   Print("PulseGrid MT5 Bridge initialized. Polling ", InpServerUrl, " every ", interval, "s.");
+   Print("Liquidity Observer MT5 Bridge initialized. Polling ", InpServerUrl, " every ", interval, "s.");
    return(INIT_SUCCEEDED);
 }
 
@@ -879,13 +879,13 @@ bool HttpPostJson(string url, string body, string &response)
    if(status == -1)
    {
       int err = GetLastError();
-      if(InpDebugLog) Print("PulseGrid WebRequest failed (", url, ") err=", err, " — add URL in Tools > Options > Expert Advisors.");
+      if(InpDebugLog) Print("Liquidity Observer WebRequest failed (", url, ") err=", err, " — add URL in Tools > Options > Expert Advisors.");
       return false;
    }
    response = CharArrayToString(result, 0, WHOLE_ARRAY, CP_UTF8);
    if(status < 200 || status >= 300)
    {
-      if(InpDebugLog) Print("PulseGrid HTTP ", status, " from ", url, ": ", response);
+      if(InpDebugLog) Print("Liquidity Observer HTTP ", status, " from ", url, ": ", response);
       return false;
    }
    return true;
@@ -968,7 +968,7 @@ void ExecuteCommand(string obj)
 
       if(ok)
       {
-         if(InpDebugLog) Print("PulseGrid ", action, " FILLED ", sym, " ", vol, " @ ", g_trade.ResultPrice());
+         if(InpDebugLog) Print("Liquidity Observer ", action, " FILLED ", sym, " ", vol, " @ ", g_trade.ResultPrice());
          SendAck(id, true, g_trade.ResultPrice(), g_trade.ResultOrder(), g_trade.ResultRetcode(), "");
       }
       else

@@ -138,7 +138,7 @@ export function OIPulseView({
   return (
     <div className="space-y-4">
       {/* Control Strip */}
-      <div className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] space-y-3">
+      <div className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] space-y-3">
         <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-1.5">
             {INDEX_BUTTONS.map((idx) => (
@@ -248,7 +248,7 @@ export function OIPulseView({
 
       {/* Loading Skeleton */}
       {loading && !snapshot && !error && (
-        <div className="p-10 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] text-center text-xs text-slate-500 dark:text-slate-400">
+        <div className="p-10 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] text-center text-xs text-slate-500 dark:text-slate-400">
           Loading live Change in OI &amp; option chain for {symbol}...
         </div>
       )}
@@ -257,7 +257,7 @@ export function OIPulseView({
         <>
           {/* 4-Card KPI Strip */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-            <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] space-y-1">
+            <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] space-y-1">
               <div className="text-[11px] font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
                 Spot &amp; Futures Buildup
               </div>
@@ -288,7 +288,7 @@ export function OIPulseView({
               </div>
             </div>
 
-            <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] space-y-1">
+            <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] space-y-1">
               <div className="text-[11px] font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
                 Put-Call Ratio (PCR)
               </div>
@@ -306,7 +306,7 @@ export function OIPulseView({
               </div>
             </div>
 
-            <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] space-y-1">
+            <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] space-y-1">
               <div className="text-[11px] font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
                 Max Pain &amp; Key OI Walls
               </div>
@@ -323,7 +323,7 @@ export function OIPulseView({
               </div>
             </div>
 
-            <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] space-y-1.5">
+            <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] space-y-1.5">
               <div className="flex items-center justify-between text-[11px] font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
                 <span>Intraday Chg in OI Battle</span>
                 <span
@@ -371,7 +371,7 @@ export function OIPulseView({
             {/* Strike-by-Strike Change in OI Bar Chart */}
             <section
               aria-label="Strike-by-strike Open Interest comparison"
-              className="xl:col-span-7 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] overflow-hidden"
+              className="xl:col-span-7 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] overflow-hidden"
             >
               <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
                 <div>
@@ -512,7 +512,7 @@ export function OIPulseView({
 
               <section
                 aria-label="Futures OI buildup by expiry"
-                className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] overflow-hidden"
+                className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] overflow-hidden"
               >
                 <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
                   <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
@@ -590,7 +590,7 @@ export function OIPulseView({
               {/* Compact Option Chain Table */}
               <section
                 aria-label="Option chain table"
-                className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] overflow-hidden"
+                className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] overflow-hidden"
               >
                 <div className="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
                   <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">

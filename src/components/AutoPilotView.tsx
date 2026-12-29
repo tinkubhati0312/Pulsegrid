@@ -242,7 +242,7 @@ export function AutoPilotView({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `pulsegrid-paper-trades-${market.toLowerCase()}-${dayKey}.csv`;
+    a.download = `liquidity-observer-paper-trades-${market.toLowerCase()}-${dayKey}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -432,7 +432,7 @@ export function AutoPilotView({
       ) : (
       <>
       {/* Top Automation Control Banner */}
-      <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2.5">
             <Activity className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" aria-hidden="true" />
@@ -574,7 +574,7 @@ export function AutoPilotView({
       {showSettings && (
         <section
           aria-label="Auto-trade rule settings"
-          className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] space-y-3"
+          className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] space-y-3"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
@@ -737,7 +737,7 @@ export function AutoPilotView({
         {/* Market Bias Card */}
         <section
           aria-label="Live market bias engine"
-          className="lg:col-span-7 p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] space-y-3"
+          className="lg:col-span-7 p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] space-y-3"
         >
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <div>
@@ -814,7 +814,7 @@ export function AutoPilotView({
         {/* Paper Account & Risk Summary */}
         <section
           aria-label="Paper trading account summary"
-          className="lg:col-span-5 p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] flex flex-col justify-between gap-3"
+          className="lg:col-span-5 p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] flex flex-col justify-between gap-3"
         >
           <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
             Step 2 · Paper Account &amp; Risk Guard
@@ -888,7 +888,7 @@ export function AutoPilotView({
       {/* Row 2: Step 3 Automated Entry Scanner & Checklist */}
       <section
         aria-label="Automated trade entry candidates"
-        className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] overflow-hidden"
+        className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] overflow-hidden"
       >
         <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -1184,7 +1184,7 @@ export function AutoPilotView({
       {/* Row 3: Step 4 Open Paper Positions & Trade Journal */}
       <section
         aria-label="Paper positions and trade journal"
-        className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] overflow-hidden"
+        className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] overflow-hidden"
       >
         <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
           <div className="flex items-center gap-4">

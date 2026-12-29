@@ -58,7 +58,7 @@ export function LoginGateCard({
       aria-label={`${copy.title}`}
       className="py-12 px-4 flex items-center justify-center"
     >
-      <div className="w-full max-w-md rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-6 sm:p-7 shadow-sm">
+      <div className="w-full max-w-md rounded-xl border border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-[#0F1725] p-6 sm:p-7 shadow-sm">
         <div className="flex items-center gap-3 mb-4">
           <div className="w-10 h-10 rounded-lg bg-blue-50 dark:bg-blue-950/60 border border-blue-200/80 dark:border-blue-800/70 flex items-center justify-center text-blue-600 dark:text-blue-400 shrink-0">
             <Lock className="w-5 h-5" aria-hidden="true" />

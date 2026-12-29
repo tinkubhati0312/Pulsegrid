@@ -10,18 +10,26 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import type {
+  Candle,
+  ChartOverlays,
   GoldDeskResponse,
   GoldIntradayPoint,
   GoldNewsCategory,
   GoldNewsResponse,
   GoldVenueCode,
+  Timeframe,
+  XauUsdChartResponse,
 } from '../types/market';
+import { buildXauUsdStockQuote } from '../utils/xauusdChart';
+import { LiveChart } from './LiveChart';
 import { XauUsdDomPanel } from './XauUsdDomPanel';
 
 interface GoldDeskViewProps {
   isDark: boolean;
   onOpenGoldAutoPilot?: () => void;
   onOpenXauAutoPilot?: () => void;
+  onOpenXauChart?: () => void;
+  onOpenAlertModal?: (symbol: string, presetPrice?: number) => void;
 }
 
 const VENUE_TABS: { id: GoldVenueCode; label: string; sub: string }[] = [
@@ -215,7 +223,7 @@ function GoldIntradayChart({
               cy={toY(active.price)}
               r={4.5}
               fill={stroke}
-              stroke={isDark ? '#111827' : '#ffffff'}
+              stroke={isDark ? '#0F1725' : '#ffffff'}
               strokeWidth="2"
             />
           </g>
@@ -230,7 +238,7 @@ function GoldIntradayChart({
       </svg>
 
       {active && (
-        <div className="pointer-events-none absolute top-1 left-14 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-[#0B0F17]/95 text-[11px] font-mono-num">
+        <div className="pointer-events-none absolute top-1 left-14 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-[#0A101B]/95 text-[11px] font-mono-num">
           <span className="font-semibold text-slate-900 dark:text-white">
             ${active.price.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
           </span>{' '}
@@ -243,7 +251,13 @@ function GoldIntradayChart({
   );
 }
 
-export function GoldDeskView({ isDark, onOpenGoldAutoPilot, onOpenXauAutoPilot }: GoldDeskViewProps) {
+export function GoldDeskView({
+  isDark,
+  onOpenGoldAutoPilot,
+  onOpenXauAutoPilot,
+  onOpenXauChart,
+  onOpenAlertModal,
+}: GoldDeskViewProps) {
   const [venue, setVenue] = useState<GoldVenueCode>('okx_xau');
   const [liveOn, setLiveOn] = useState(true);
   const [desk, setDesk] = useState<GoldDeskResponse | null>(null);
@@ -252,6 +266,18 @@ export function GoldDeskView({ isDark, onOpenGoldAutoPilot, onOpenXauAutoPilot }
   const [newsLoading, setNewsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [newsFilter, setNewsFilter] = useState<GoldNewsCategory>('ALL');
+  const [chartTab, setChartTab] = useState<'xauusd' | 'comex'>('xauusd');
+  const [xauTf, setXauTf] = useState<Timeframe>('5m');
+  const [xauCandles, setXauCandles] = useState<Candle[]>([]);
+  const [xauChartLoading, setXauChartLoading] = useState(true);
+  const [xauOverlays, setXauOverlays] = useState<ChartOverlays>({
+    vwap: true,
+    ema20: true,
+    ema50: false,
+    bollinger: false,
+    volume: true,
+    rsi: false,
+  });
 
   const fetchDesk = useCallback(async (targetVenue: GoldVenueCode, force = false) => {
     try {
@@ -268,6 +294,22 @@ export function GoldDeskView({ isDark, onOpenGoldAutoPilot, onOpenXauAutoPilot }
     }
   }, []);
 
+  const fetchXauCandles = useCallback(async (tf: Timeframe, force = false) => {
+    try {
+      const qs = `tf=${encodeURIComponent(tf)}${force ? '&force=1' : ''}`;
+      const res = await fetch(`/api/market/xauusd/chart?${qs}`);
+      if (!res.ok) return;
+      const json = (await res.json()) as XauUsdChartResponse;
+      if (Array.isArray(json.candles) && json.candles.length > 0) {
+        setXauCandles(json.candles);
+      }
+    } catch {
+      // Retain existing candles during transient hiccup
+    } finally {
+      setXauChartLoading(false);
+    }
+  }, []);
+
   const fetchNews = useCallback(async (force = false) => {
     try {
       const res = await fetch(`/api/market/gold-news${force ? '?force=1' : ''}`);
@@ -280,6 +322,17 @@ export function GoldDeskView({ isDark, onOpenGoldAutoPilot, onOpenXauAutoPilot }
       setNewsLoading(false);
     }
   }, []);
+
+  useEffect(() => {
+    setXauChartLoading(true);
+    void fetchXauCandles(xauTf);
+    if (!liveOn) return;
+    const pollMs = xauTf === '1m' ? 5_000 : 12_000;
+    const id = window.setInterval(() => {
+      void fetchXauCandles(xauTf);
+    }, pollMs);
+    return () => window.clearInterval(id);
+  }, [xauTf, liveOn, fetchXauCandles]);
 
   useEffect(() => {
     void fetchDesk(venue);
@@ -318,15 +371,19 @@ export function GoldDeskView({ isDark, onOpenGoldAutoPilot, onOpenXauAutoPilot }
   }, [book]);
 
   const sentimentPct = sentiment ? ((sentiment.score + 100) / 200) * 100 : 50;
+  const xauStockQuote = useMemo(
+    () => buildXauUsdStockQuote(xauSpot, xauCandles),
+    [xauSpot, xauCandles],
+  );
 
   return (
     <div className="space-y-4">
       {/* Header Strip */}
-      <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] px-4 py-3.5 flex flex-wrap xl:flex-nowrap items-center justify-between gap-3">
+      <div className="rounded-lg border border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-[#0F1725] px-4 py-3.5 flex flex-wrap xl:flex-nowrap items-center justify-between gap-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
             <h2 className="text-base font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap">
-              Forex Gold &amp; XAU/USD Desk
+              XAU/USD Spot &amp; Gold Desk
             </h2>
             {gold && (
               <div className="inline-flex items-baseline gap-2 font-mono-num">
@@ -378,7 +435,7 @@ export function GoldDeskView({ isDark, onOpenGoldAutoPilot, onOpenXauAutoPilot }
           <div
             role="group"
             aria-label="Gold order book venue"
-            className="inline-flex rounded-md border border-slate-200 dark:border-slate-700 bg-slate-100/80 dark:bg-[#0B0F17] p-0.5"
+            className="inline-flex rounded-md border border-slate-200 dark:border-slate-700 bg-slate-100/80 dark:bg-[#0A101B] p-0.5"
           >
             {VENUE_TABS.map((t) => {
               const active = venue === t.id;
@@ -407,7 +464,7 @@ export function GoldDeskView({ isDark, onOpenGoldAutoPilot, onOpenXauAutoPilot }
             className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-md border transition-colors whitespace-nowrap ${
               liveOn
                 ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
-                : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0B0F17] text-slate-600 dark:text-slate-300'
+                : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0A101B] text-slate-600 dark:text-slate-300'
             }`}
           >
             {liveOn ? <Pause className="w-3 h-3" aria-hidden="true" /> : <Play className="w-3 h-3" aria-hidden="true" />}
@@ -418,9 +475,10 @@ export function GoldDeskView({ isDark, onOpenGoldAutoPilot, onOpenXauAutoPilot }
             type="button"
             onClick={() => {
               void fetchDesk(venue, true);
+              void fetchXauCandles(xauTf, true);
               void fetchNews(true);
             }}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0B0F17] text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0A101B] text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
           >
             <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
             Refresh
@@ -454,8 +512,115 @@ export function GoldDeskView({ isDark, onOpenGoldAutoPilot, onOpenXauAutoPilot }
         </div>
       )}
 
-      {/* Row 1: 5/10-Layer Gold DOM | COMEX Intraday Chart | Macro Sentiment */}
-      <div className="grid grid-cols-1 xl:grid-cols-[minmax(330px,1.1fr)_minmax(0,1.18fr)_minmax(300px,0.92fr)] gap-4">
+      {/* Row 1: Interactive XAU/USD Candlestick Chart (or COMEX GC=F) | Live 10-Layer DOM */}
+      <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1.42fr)_minmax(340px,0.98fr)] gap-4 items-start">
+        <div className="space-y-2.5 min-w-0">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+            <div
+              role="group"
+              aria-label="Gold chart feed"
+              className="inline-flex items-center rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0A101B] p-0.5"
+            >
+              <button
+                type="button"
+                onClick={() => setChartTab('xauusd')}
+                aria-pressed={chartTab === 'xauusd'}
+                className={`px-3 py-1 text-xs font-semibold rounded transition-colors whitespace-nowrap ${
+                  chartTab === 'xauusd'
+                    ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                XAU/USD Spot Candles
+              </button>
+              <button
+                type="button"
+                onClick={() => setChartTab('comex')}
+                aria-pressed={chartTab === 'comex'}
+                className={`px-3 py-1 text-xs font-semibold rounded transition-colors whitespace-nowrap ${
+                  chartTab === 'comex'
+                    ? 'bg-blue-600/15 text-blue-700 dark:text-blue-300'
+                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                COMEX GC=F Curve
+              </button>
+            </div>
+            {xauSpot && (
+              <span className="text-[11px] font-mono-num text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                Bid ${xauSpot.bid.toFixed(2)} · Ask ${xauSpot.ask.toFixed(2)} · Spread ${xauSpot.spread.toFixed(2)}
+              </span>
+            )}
+          </div>
+
+          {chartTab === 'xauusd' ? (
+            <LiveChart
+              stock={xauStockQuote}
+              timeframe={xauTf}
+              onTimeframeChange={setXauTf}
+              overlays={xauOverlays}
+              onToggleOverlay={(key) =>
+                setXauOverlays((prev) => ({ ...prev, [key]: !prev[key] }))
+              }
+              alertsForStock={[]}
+              isWatchlisted={false}
+              onToggleWatchlist={() => {
+                if (onOpenXauChart) onOpenXauChart();
+              }}
+              onOpenAlertModal={(sym, price) => {
+                if (onOpenAlertModal) onOpenAlertModal(sym, price);
+                else if (onOpenXauChart) onOpenXauChart();
+              }}
+              onExpandChart={onOpenXauChart}
+              isDark={isDark}
+              height={410}
+              externalCandles={xauCandles}
+              chartLoading={xauChartLoading && xauCandles.length === 0}
+            />
+          ) : (
+            <section className="rounded-lg border border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-[#0F1725] p-4 flex flex-col">
+              <div className="flex items-start justify-between gap-2 mb-2">
+                <div>
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    COMEX Gold Futures (GC=F) Intraday
+                  </h3>
+                  <p className="text-[11px] text-slate-400">
+                    5-minute live futures curve vs previous settle
+                  </p>
+                </div>
+                {gold && (
+                  <div className="text-right font-mono-num text-[11px] text-slate-400 shrink-0 whitespace-nowrap">
+                    <div>H ${gold.dayHigh.toFixed(2)}</div>
+                    <div>L ${gold.dayLow.toFixed(2)}</div>
+                  </div>
+                )}
+              </div>
+              <div className="my-4">
+                <GoldIntradayChart
+                  points={desk?.goldCandles ?? []}
+                  prevClose={gold?.prevClose ?? 0}
+                  isDark={isDark}
+                />
+              </div>
+              <div className="mt-auto pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[11px] font-mono-num text-slate-400">
+                <span>Prev Settle ${gold ? gold.prevClose.toFixed(2) : '—'}</span>
+                <span>
+                  Day Chg{' '}
+                  <span
+                    className={
+                      (gold?.change ?? 0) >= 0
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : 'text-rose-600 dark:text-rose-400'
+                    }
+                  >
+                    {gold ? `${gold.change >= 0 ? '+' : ''}${gold.change.toFixed(2)} (${gold.changePct >= 0 ? '+' : ''}${gold.changePct.toFixed(2)}%)` : '—'}
+                  </span>
+                </span>
+              </div>
+            </section>
+          )}
+        </div>
+
         {/* Order Book (DOM): full 10-layer institutional panel for XAU Perp, 5-layer view for physical gold tokens */}
         {venue === 'okx_xau' ? (
           <XauUsdDomPanel
@@ -465,7 +630,7 @@ export function GoldDeskView({ isDark, onOpenGoldAutoPilot, onOpenXauAutoPilot }
             loading={loading}
           />
         ) : (
-        <section className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-4 flex flex-col">
+        <section className="rounded-lg border border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-[#0F1725] p-4 flex flex-col">
           <div className="flex items-start justify-between gap-2 mb-3">
             <div>
               <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
@@ -631,51 +796,12 @@ export function GoldDeskView({ isDark, onOpenGoldAutoPilot, onOpenXauAutoPilot }
           )}
         </section>
         )}
+      </div>
 
-        {/* COMEX Gold Futures Intraday Chart */}
-        <section className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-4 flex flex-col">
-          <div className="flex items-start justify-between gap-2 mb-2">
-            <div>
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                COMEX Gold Futures (GC=F) Intraday
-              </h3>
-              <p className="text-[11px] text-slate-400">
-                5-minute live futures curve vs previous settle
-              </p>
-            </div>
-            {gold && (
-              <div className="text-right font-mono-num text-[11px] text-slate-400 shrink-0 whitespace-nowrap">
-                <div>H ${gold.dayHigh.toFixed(2)}</div>
-                <div>L ${gold.dayLow.toFixed(2)}</div>
-              </div>
-            )}
-          </div>
-          <div className="my-auto">
-            <GoldIntradayChart
-              points={desk?.goldCandles ?? []}
-              prevClose={gold?.prevClose ?? 0}
-              isDark={isDark}
-            />
-          </div>
-          <div className="mt-auto pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[11px] font-mono-num text-slate-400">
-            <span>Prev Settle ${gold ? gold.prevClose.toFixed(2) : '—'}</span>
-            <span>
-              Day Chg{' '}
-              <span
-                className={
-                  (gold?.change ?? 0) >= 0
-                    ? 'text-emerald-600 dark:text-emerald-400'
-                    : 'text-rose-600 dark:text-rose-400'
-                }
-              >
-                {gold ? `${gold.change >= 0 ? '+' : ''}${gold.change.toFixed(2)} (${gold.changePct >= 0 ? '+' : ''}${gold.changePct.toFixed(2)}%)` : '—'}
-              </span>
-            </span>
-          </div>
-        </section>
-
+      {/* Row 2: Gold Macro Sentiment Score + Related Macro Drivers */}
+      <div className="grid grid-cols-1 lg:grid-cols-[minmax(320px,0.92fr)_minmax(0,1.38fr)] gap-4">
         {/* Gold Macro Sentiment Score */}
-        <section className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-4 flex flex-col">
+        <section className="rounded-lg border border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-[#0F1725] p-4 flex flex-col">
           <div className="flex items-start justify-between gap-2">
             <div>
               <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
@@ -755,22 +881,21 @@ export function GoldDeskView({ isDark, onOpenGoldAutoPilot, onOpenXauAutoPilot }
             </p>
           )}
         </section>
-      </div>
 
-      {/* Row 2: Related Assets Correlation Strip */}
-      <section className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-          <div>
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              Related Macro Assets &amp; Gold Drivers
-            </h3>
-            <p className="text-[11px] text-slate-400">
-              Live cross-asset moves showing real-time tailwinds vs headwinds for Gold
-            </p>
+        {/* Related Assets Correlation Grid */}
+        <section className="rounded-lg border border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-[#0F1725] p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <div>
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                Related Macro Assets &amp; Gold Drivers
+              </h3>
+              <p className="text-[11px] text-slate-400">
+                Live cross-asset moves showing real-time tailwinds vs headwinds for Gold
+              </p>
+            </div>
           </div>
-        </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-9 gap-2.5">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
           {(desk?.relatedAssets ?? []).map((asset) => {
             const impactText =
               asset.goldImpact === 'bullish'
@@ -781,7 +906,7 @@ export function GoldDeskView({ isDark, onOpenGoldAutoPilot, onOpenXauAutoPilot }
             return (
               <div
                 key={asset.symbol}
-                className="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0B0F17] p-2.5 flex flex-col justify-between"
+                className="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0A101B] p-2.5 flex flex-col justify-between"
               >
                 <div className="flex items-center justify-between gap-1">
                   <span className="text-[11px] font-bold text-slate-900 dark:text-white truncate">
@@ -820,12 +945,13 @@ export function GoldDeskView({ isDark, onOpenGoldAutoPilot, onOpenXauAutoPilot }
             );
           })}
         </div>
-      </section>
+        </section>
+      </div>
 
       {/* Row 3: Economic Calendar (NFP, CPI, Fed) + Gold Macro News Feed on SAME page */}
       <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,0.95fr)_minmax(0,1.25fr)] gap-4">
         {/* Macro Economic Calendar */}
-        <section className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] overflow-hidden flex flex-col">
+        <section className="rounded-lg border border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-[#0F1725] overflow-hidden flex flex-col">
           <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
             <div>
               <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
@@ -887,7 +1013,7 @@ export function GoldDeskView({ isDark, onOpenGoldAutoPilot, onOpenXauAutoPilot }
         </section>
 
         {/* Live Gold & Macro News Feed */}
-        <section className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] overflow-hidden flex flex-col">
+        <section className="rounded-lg border border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-[#0F1725] overflow-hidden flex flex-col">
           <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">

@@ -91,7 +91,7 @@ export function ScreenerTable({
 
   if (stocks.length === 0) {
     return (
-      <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg px-6 py-14 text-center">
+      <div className="bg-white dark:bg-[#0F1725] border border-slate-200/90 dark:border-slate-800/90 rounded-lg px-6 py-14 text-center shadow-2xs">
         <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
           {emptyTitle}
         </p>
@@ -112,7 +112,7 @@ export function ScreenerTable({
   const activeColumns = compact ? COMPACT_COLUMNS : FULL_COLUMNS;
 
   return (
-    <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
+    <div className="bg-white dark:bg-[#0F1725] border border-slate-200/90 dark:border-slate-800/90 rounded-lg overflow-hidden shadow-2xs">
       <div className="overflow-x-auto grid-scroll">
         <table
           className={`w-full text-left border-collapse ${
@@ -120,7 +120,7 @@ export function ScreenerTable({
           }`}
         >
           <thead>
-            <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0D1320]">
+            <tr className="border-b border-slate-200/80 dark:border-slate-800/80 bg-slate-50/80 dark:bg-[#0A101B]">
               <th className="w-8 px-2.5 py-2.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
                 <span className="sr-only">Watchlist</span>
               </th>
@@ -184,8 +184,8 @@ export function ScreenerTable({
                   key={stock.symbol}
                   className={`transition-colors ${
                     isSelected
-                      ? 'bg-blue-50/70 dark:bg-blue-500/10'
-                      : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
+                      ? 'bg-blue-50/80 dark:bg-blue-500/12'
+                      : 'hover:bg-slate-50/90 dark:hover:bg-slate-800/35'
                   }`}
                 >
                   <td className="px-2.5 py-2.5">

@@ -15,7 +15,7 @@ export function MarketPulseStrip({ indices, stocks }: MarketPulseStripProps) {
   return (
     <section
       aria-label="Market indices and breadth"
-      className="grid grid-cols-2 lg:grid-cols-5 border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] rounded-lg divide-y lg:divide-y-0 lg:divide-x divide-slate-200 dark:divide-slate-800"
+      className="grid grid-cols-2 lg:grid-cols-5 border border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-[#0F1725] rounded-lg shadow-2xs divide-y lg:divide-y-0 lg:divide-x divide-slate-200/80 dark:divide-slate-800/80"
     >
       {indices.map((idx) => {
         const up = idx.change >= 0;

@@ -303,7 +303,7 @@ function GoldTradeLevelsChart({
       </svg>
 
       {active && (
-        <div className="pointer-events-none absolute top-1 left-16 px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-[#0B0F17]/95 text-[11px] font-mono-num text-slate-900 dark:text-slate-100">
+        <div className="pointer-events-none absolute top-1 left-16 px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-[#0A101B]/95 text-[11px] font-mono-num text-slate-900 dark:text-slate-100">
           ${active.price.toFixed(2)}{' '}
           <span className="text-slate-400">
             ·{' '}
@@ -388,7 +388,7 @@ export function GoldAutoPilotPanel({
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `pulsegrid-gold-trades-${new Date().toISOString().slice(0, 10)}.csv`;
+    link.download = `liquidity-observer-gold-trades-${new Date().toISOString().slice(0, 10)}.csv`;
     link.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
@@ -429,7 +429,7 @@ export function GoldAutoPilotPanel({
   return (
     <div className="space-y-5">
       {/* Control Banner */}
-      <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2.5">
             <Activity className="w-4 h-4 text-amber-500 shrink-0" aria-hidden="true" />
@@ -612,7 +612,7 @@ export function GoldAutoPilotPanel({
       {showSettings && (
         <section
           aria-label="Gold Futures Auto-Pilot settings"
-          className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] space-y-3"
+          className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] space-y-3"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
@@ -745,7 +745,7 @@ export function GoldAutoPilotPanel({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         <section
           aria-label="Gold macro bias and intraday levels"
-          className="lg:col-span-7 p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] space-y-3"
+          className="lg:col-span-7 p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] space-y-3"
         >
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <div>
@@ -835,7 +835,7 @@ export function GoldAutoPilotPanel({
 
         <section
           aria-label="Gold paper account summary"
-          className="lg:col-span-5 p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] flex flex-col justify-between gap-3"
+          className="lg:col-span-5 p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] flex flex-col justify-between gap-3"
         >
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
@@ -908,7 +908,7 @@ export function GoldAutoPilotPanel({
       {/* Live COMEX GC=F Trade-Levels Chart */}
       <section
         aria-label="Live Gold Futures trade levels chart"
-        className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-4"
+        className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] p-4"
       >
         <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
           <div>
@@ -972,7 +972,7 @@ export function GoldAutoPilotPanel({
       {/* Row 2: Automated Gold Plans */}
       <section
         aria-label="Automated Gold Futures trade plans"
-        className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] overflow-hidden"
+        className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] overflow-hidden"
       >
         <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -1208,7 +1208,7 @@ export function GoldAutoPilotPanel({
       {/* Row 3: Gold Positions & Journal */}
       <section
         aria-label="Gold Futures positions and journal"
-        className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] overflow-hidden"
+        className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] overflow-hidden"
       >
         <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
           <div className="flex items-center gap-4">

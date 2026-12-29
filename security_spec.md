@@ -1,4 +1,4 @@
-# PulseGrid Firestore Security Specification
+# Liquidity Observer Firestore Security Specification
 
 ## 1. Data Invariants
 1. Every document lives under `/users/{userId}` where `userId == request.auth.uid` and the user has a verified email (`request.auth.token.email_verified == true`).

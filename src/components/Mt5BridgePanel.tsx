@@ -55,7 +55,7 @@ const STATUS_STYLE: Record<Mt5OrderStatus, string> = {
 
 const MODE_LABELS: Array<{ id: Mt5ExecutionMode; label: string; desc: string }> = [
   { id: 'dry_run', label: 'Dry-Run', desc: 'Simulates risk checks & logs orders without broker execution.' },
-  { id: 'ea_bridge', label: 'MT5 EA Bridge', desc: 'Direct HTTPS polling from PulseGrid_MT5_Bridge.mq5 inside your MT5 terminal.' },
+  { id: 'ea_bridge', label: 'MT5 EA Bridge', desc: 'Direct HTTPS polling from LiquidityObserver_MT5_Bridge.mq5 inside your MT5 terminal.' },
   { id: 'metaapi', label: 'MetaApi Cloud', desc: 'Optional server-side forwarding using METAAPI_* secrets.' },
 ];
 
@@ -168,7 +168,7 @@ export function Mt5BridgePanel({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `pulsegrid-mt5-ledger-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `liquidity-observer-mt5-ledger-${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -305,7 +305,7 @@ export function Mt5BridgePanel({
   return (
     <div className="space-y-5">
       {/* Top MT5 Control Banner */}
-      <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] space-y-4">
+      <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] space-y-4">
         <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
           <div className="space-y-1 min-w-0">
             <div className="flex flex-wrap items-center gap-2.5">
@@ -488,7 +488,7 @@ export function Mt5BridgePanel({
 
             <a
               href="/api/mt5/ea/download"
-              download="PulseGrid_MT5_Bridge.mq5"
+              download="LiquidityObserver_MT5_Bridge.mq5"
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-slate-900 dark:bg-blue-600 text-white font-semibold hover:opacity-90 whitespace-nowrap"
             >
               <Download className="w-3.5 h-3.5" aria-hidden="true" />
@@ -517,7 +517,7 @@ export function Mt5BridgePanel({
 
       {/* Live MT5 Account Telemetry */}
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
-        <div className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827]">
+        <div className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725]">
           <div className="text-[11px] text-slate-500 dark:text-slate-400">MT5 Balance</div>
           <div className="mt-1 text-base font-bold font-mono-num text-slate-900 dark:text-slate-100">
             {account ? `${account.currency} ${account.balance.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '—'}
@@ -526,7 +526,7 @@ export function Mt5BridgePanel({
             {account ? `${account.broker || 'MT5'} · ${account.server}` : 'Awaiting EA heartbeat'}
           </div>
         </div>
-        <div className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827]">
+        <div className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725]">
           <div className="text-[11px] text-slate-500 dark:text-slate-400">Equity</div>
           <div className="mt-1 text-base font-bold font-mono-num text-slate-900 dark:text-slate-100">
             {account ? `${account.currency} ${account.equity.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '—'}
@@ -535,7 +535,7 @@ export function Mt5BridgePanel({
             {account ? (account.tradeAllowed ? 'Algo Trading ON' : 'Algo Trading OFF') : 'No terminal link yet'}
           </div>
         </div>
-        <div className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827]">
+        <div className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725]">
           <div className="text-[11px] text-slate-500 dark:text-slate-400">Free Margin</div>
           <div className="mt-1 text-base font-bold font-mono-num text-slate-900 dark:text-slate-100">
             {account ? `${account.currency} ${account.freeMargin.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '—'}
@@ -544,7 +544,7 @@ export function Mt5BridgePanel({
             {account ? `Level ${account.marginLevel.toFixed(0)}% · 1:${account.leverage}` : 'Margin telemetry'}
           </div>
         </div>
-        <div className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827]">
+        <div className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725]">
           <div className="text-[11px] text-slate-500 dark:text-slate-400">MT5 Orders Today</div>
           <div className="mt-1 text-base font-bold font-mono-num text-slate-900 dark:text-slate-100">
             {status?.ordersToday ?? 0} / {settings?.maxOrdersPerDay ?? 10}
@@ -553,7 +553,7 @@ export function Mt5BridgePanel({
             {status?.queuedCount ?? 0} queued for EA
           </div>
         </div>
-        <div className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] col-span-2 lg:col-span-1">
+        <div className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] col-span-2 lg:col-span-1">
           <div className="text-[11px] text-slate-500 dark:text-slate-400">Live XAU/USD Ref</div>
           <div className="mt-1 text-base font-bold font-mono-num text-amber-600 dark:text-amber-400">
             {liveXauPrice > 0 ? `$${liveXauPrice.toFixed(2)}` : '—'}
@@ -566,7 +566,7 @@ export function Mt5BridgePanel({
 
       {/* Config + Quick Test Ticket */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        <section className="lg:col-span-7 p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] space-y-3">
+        <section className="lg:col-span-7 p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
@@ -684,7 +684,7 @@ export function Mt5BridgePanel({
         </section>
 
         {/* Manual Test Order Ticket */}
-        <section className="lg:col-span-5 p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] flex flex-col justify-between gap-3">
+        <section className="lg:col-span-5 p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] flex flex-col justify-between gap-3">
           <div>
             <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
               Quick Punch Ticket ({xauBrokerSym || 'XAUUSD'})
@@ -828,7 +828,7 @@ export function Mt5BridgePanel({
       </div>
 
       {/* Live MT5 Terminal Open Positions */}
-      <section className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] overflow-hidden">
+      <section className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] overflow-hidden">
         <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
           <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
             MT5 Open Positions ({status?.positions.length ?? 0})
@@ -933,7 +933,7 @@ export function Mt5BridgePanel({
       </section>
 
       {/* Execution Ledger */}
-      <section className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] overflow-hidden">
+      <section className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] overflow-hidden">
         <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-3">
             <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
@@ -1075,25 +1075,25 @@ export function Mt5BridgePanel({
           4-Step Direct MT5 Connection Guide (No Python Required)
         </h3>
         <ol className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3 text-xs text-slate-600 dark:text-slate-300">
-          <li className="p-3 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827]">
+          <li className="p-3 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725]">
             <div className="font-semibold text-slate-900 dark:text-slate-100">1. Add Bridge Secret</div>
             <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
               In AI Studio Secrets, add <code className="font-mono-num">MT5_BRIDGE_SECRET</code> (any random 20+ character token) and restart.
             </p>
           </li>
-          <li className="p-3 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827]">
+          <li className="p-3 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725]">
             <div className="font-semibold text-slate-900 dark:text-slate-100">2. Compile the EA</div>
             <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-              Download <code className="font-mono-num">PulseGrid_MT5_Bridge.mq5</code>, place in MT5 <code className="font-mono-num">MQL5/Experts/</code>, and press F7 in MetaEditor.
+              Download <code className="font-mono-num">LiquidityObserver_MT5_Bridge.mq5</code>, place in MT5 <code className="font-mono-num">MQL5/Experts/</code>, and press F7 in MetaEditor.
             </p>
           </li>
-          <li className="p-3 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827]">
+          <li className="p-3 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725]">
             <div className="font-semibold text-slate-900 dark:text-slate-100">3. Allow WebRequest</div>
             <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
               In MT5 go to <strong>Tools → Options → Expert Advisors</strong>, check Allow WebRequest, and paste the copied URL above.
             </p>
           </li>
-          <li className="p-3 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827]">
+          <li className="p-3 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725]">
             <div className="font-semibold text-slate-900 dark:text-slate-100">4. Attach &amp; Go Live</div>
             <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
               Drag the EA onto any chart, enter <code className="font-mono-num">InpBridgeToken</code>, enable Algo Trading, then switch mode to <strong>MT5 EA Bridge</strong>.

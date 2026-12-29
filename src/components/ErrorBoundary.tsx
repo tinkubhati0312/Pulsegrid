@@ -35,8 +35,8 @@ export class ErrorBoundary extends Component<Props, State> {
   public render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-[#0B0F17] p-6">
-          <div className="max-w-md w-full rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-6 space-y-4">
+        <div className="min-h-screen flex items-center justify-center bg-[#F3F5F9] dark:bg-[#060A11] p-6">
+          <div className="max-w-md w-full rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] p-6 space-y-4">
             <h1 className="text-base font-semibold text-slate-900 dark:text-white">
               Something went wrong
             </h1>
@@ -48,7 +48,7 @@ export class ErrorBoundary extends Component<Props, State> {
               onClick={() => window.location.reload()}
               className="px-3.5 py-2 text-xs font-semibold rounded-md bg-blue-600 text-white hover:bg-blue-700 transition-colors"
             >
-              Reload PulseGrid
+              Reload Liquidity Observer
             </button>
           </div>
         </div>

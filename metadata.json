@@ -1,6 +1,6 @@
 {
-  "name": "Remix PulseGrid",
-  "description": "Real-time intraday stock screener with live candlestick charts, technical indicators, sector heatmap, and custom alert notifications.",
+  "name": "Liquidity Observer",
+  "description": "Institutional equities & XAU/USD liquidity observer with live order book DOM, multi-timeframe candlestick charts, Auto-Pilot, and MT5 bridge execution.",
   "requestFramePermissions": [],
   "majorCapabilities": [
     "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"

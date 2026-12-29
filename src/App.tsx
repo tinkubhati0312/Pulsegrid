@@ -28,6 +28,7 @@ import { PnLAccountView } from './components/PnLAccountView';
 import { ScreenerTable } from './components/ScreenerTable';
 import { SectorHeatmap } from './components/SectorHeatmap';
 import { ToastStack } from './components/ToastStack';
+import { XauUsdDomPanel } from './components/XauUsdDomPanel';
 import { auth, signInWithGoogle, signOutUser } from './firebase';
 import {
   clearAlertHistoryBatch,
@@ -75,8 +76,10 @@ import type {
   SortField,
   StockQuote,
   Timeframe,
+  XauUsdChartResponse,
   XauUsdResponse,
 } from './types/market';
+import { buildXauUsdStockQuote } from './utils/xauusdChart';
 import {
   DEFAULT_GOLD_AUTO_RULES,
   computeGoldDailyStats,
@@ -134,13 +137,24 @@ import {
   sendBrowserNotification,
 } from './utils/sound';
 
-const STORAGE_KEY = 'pulsegrid_state_v1';
-const GOLD_RULES_KEY = 'pulsegrid_gold_rules_v1';
-const XAU_RULES_KEY = 'pulsegrid_xau_rules_v1';
+const STORAGE_KEY = 'liquidity_observer_state_v1';
+const LEGACY_STORAGE_KEY = 'pulsegrid_state_v1';
+const GOLD_RULES_KEY = 'liquidity_observer_gold_rules_v1';
+const LEGACY_GOLD_RULES_KEY = 'pulsegrid_gold_rules_v1';
+const XAU_RULES_KEY = 'liquidity_observer_xau_rules_v1';
+const LEGACY_XAU_RULES_KEY = 'pulsegrid_xau_rules_v1';
+
+function readStorageWithLegacyFallback(primaryKey: string, legacyKey: string): string | null {
+  try {
+    return window.localStorage.getItem(primaryKey) ?? window.localStorage.getItem(legacyKey);
+  } catch {
+    return null;
+  }
+}
 
 function loadGoldRules(): GoldAutoRules {
   try {
-    const raw = window.localStorage.getItem(GOLD_RULES_KEY);
+    const raw = readStorageWithLegacyFallback(GOLD_RULES_KEY, LEGACY_GOLD_RULES_KEY);
     if (!raw) return DEFAULT_GOLD_AUTO_RULES;
     return { ...DEFAULT_GOLD_AUTO_RULES, ...(JSON.parse(raw) as Partial<GoldAutoRules>) };
   } catch {
@@ -150,12 +164,37 @@ function loadGoldRules(): GoldAutoRules {
 
 function loadXauRules(): XauUsdAutoRules {
   try {
-    const raw = window.localStorage.getItem(XAU_RULES_KEY);
+    const raw = readStorageWithLegacyFallback(XAU_RULES_KEY, LEGACY_XAU_RULES_KEY);
     if (!raw) return DEFAULT_XAU_AUTO_RULES;
     return { ...DEFAULT_XAU_AUTO_RULES, ...(JSON.parse(raw) as Partial<XauUsdAutoRules>) };
   } catch {
     return DEFAULT_XAU_AUTO_RULES;
   }
+}
+
+function LiquidityObserverMark() {
+  return (
+    <svg viewBox="0 0 28 28" className="w-7 h-7 shrink-0" aria-hidden="true">
+      <rect width="28" height="28" rx="6" className="fill-[#0B111B] dark:fill-[#131D2F]" />
+      <rect
+        x="0.75"
+        y="0.75"
+        width="26.5"
+        height="26.5"
+        rx="5.25"
+        fill="none"
+        className="stroke-slate-700/70 dark:stroke-slate-700"
+        strokeWidth="1.2"
+      />
+      <path
+        d="M7 19.5V12.5M11.5 19.5V8M16 19.5V10.5M20.5 19.5V6"
+        stroke="#F59E0B"
+        strokeWidth="2.1"
+        strokeLinecap="round"
+      />
+      <path d="M5.5 22.5h17" stroke="#3B82F6" strokeWidth="1.8" strokeLinecap="round" />
+    </svg>
+  );
 }
 
 const NAV_ITEMS: { id: NavSection; label: string }[] = [
@@ -213,7 +252,7 @@ interface PersistedState {
 
 function loadPersisted(): PersistedState {
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw = readStorageWithLegacyFallback(STORAGE_KEY, LEGACY_STORAGE_KEY);
     if (!raw) return {};
     return JSON.parse(raw) as PersistedState;
   } catch {
@@ -300,6 +339,9 @@ export default function App() {
   >({});
   const [chartLoading, setChartLoading] = useState(false);
   const [chartError, setChartError] = useState<string | null>(null);
+  const [chartInstrument, setChartInstrument] = useState<'equity' | 'xauusd'>('equity');
+  const [xauChartCandlesMap, setXauChartCandlesMap] = useState<Record<string, Candle[]>>({});
+  const [xauChartLoading, setXauChartLoading] = useState(false);
 
   const [selectedSymbol, setSelectedSymbol] = useState<string>(() =>
     (persisted.market ?? 'NSE') === 'NSE' ? 'RELIANCE' : 'NVDA',
@@ -650,7 +692,7 @@ export default function App() {
     }
 
     for (const ev of events) {
-      sendBrowserNotification(`PulseGrid · ${ev.symbol}`, ev.message);
+      sendBrowserNotification(`Liquidity Observer · ${ev.symbol}`, ev.message);
       window.setTimeout(() => {
         setToasts((curr) => curr.filter((t) => t.id !== ev.id));
       }, 6500);
@@ -1155,6 +1197,68 @@ export default function App() {
         xauRef.current = payload;
         setXauData(payload);
 
+        const xauEvalQuote = buildXauUsdStockQuote(
+          payload.spot ?? null,
+          xauCandlesRef.current,
+        );
+        if (xauEvalQuote.price > 0) {
+          const prevXauQuote = prevXauStockRef.current ?? undefined;
+          const alertNowMs = Date.now();
+          const xauAlertRules = alertsRef.current.filter(
+            (r) => r.enabled && r.symbol === 'XAUUSD',
+          );
+          const firedXauEvents: AlertEvent[] = [];
+          const firedRuleIds = new Set<string>();
+          const oneShotXauIds = new Set<string>();
+
+          for (const rule of xauAlertRules) {
+            const evalRes = evaluateAlertRule(rule, xauEvalQuote, prevXauQuote, alertNowMs);
+            if (evalRes?.triggered) {
+              firedRuleIds.add(rule.id);
+              if (rule.oneShot) oneShotXauIds.add(rule.id);
+              firedXauEvents.push({
+                id: `${rule.id}-${alertNowMs}-${Math.random().toString(36).slice(2, 6)}`,
+                ruleId: rule.id,
+                symbol: 'XAUUSD',
+                market: 'US',
+                condition: rule.condition,
+                threshold: rule.threshold,
+                observedValue: evalRes.observedValue,
+                priceAtTrigger: xauEvalQuote.price,
+                message: evalRes.message,
+                timestamp: alertNowMs,
+              });
+            }
+          }
+          prevXauStockRef.current = xauEvalQuote;
+
+          if (firedRuleIds.size > 0) {
+            const uidForAlerts = userRef.current?.uid;
+            setAlerts((prevRules) =>
+              prevRules.map((r) =>
+                firedRuleIds.has(r.id)
+                  ? {
+                      ...r,
+                      lastTriggeredAt: alertNowMs,
+                      enabled: oneShotXauIds.has(r.id) ? false : r.enabled,
+                    }
+                  : r,
+              ),
+            );
+            if (uidForAlerts) {
+              for (const ruleId of firedRuleIds) {
+                const existingRule = xauAlertRules.find((r) => r.id === ruleId);
+                if (!existingRule) continue;
+                void updateAlertRuleDoc(uidForAlerts, ruleId, {
+                  lastTriggeredAt: alertNowMs,
+                  enabled: oneShotXauIds.has(ruleId) ? false : existingRule.enabled,
+                }).catch(() => setSyncState('error'));
+              }
+            }
+            dispatchNotificationEvents(firedXauEvents);
+          }
+        }
+
         const livePrice = payload.spot?.price ?? 0;
         if (livePrice <= 0) return;
 
@@ -1291,7 +1395,7 @@ export default function App() {
                 target: pos.target2,
                 spreadUsd: payload.spot?.spread,
                 positionRef: pos.id,
-                comment: `PG_AP_${pos.side}`,
+                comment: `LO_AP_${pos.side}`,
                 idempotencyKey: `xau-entry-${pos.id}`,
                 source: 'autopilot',
               });
@@ -1306,7 +1410,7 @@ export default function App() {
                   symbol: 'XAUUSD',
                   closeFraction: 0.5,
                   positionRef: pos.id,
-                  comment: 'PG_AP_T1',
+                  comment: 'LO_AP_T1',
                   idempotencyKey: `xau-t1-${pos.id}`,
                   source: 'autopilot',
                 });
@@ -1316,7 +1420,7 @@ export default function App() {
                   stopLoss: pos.stopLoss,
                   target: pos.target2,
                   positionRef: pos.id,
-                  comment: 'PG_AP_BE',
+                  comment: 'LO_AP_BE',
                   idempotencyKey: `xau-be-${pos.id}`,
                   source: 'autopilot',
                 });
@@ -1344,7 +1448,7 @@ export default function App() {
                   action: 'CLOSE',
                   symbol: 'XAUUSD',
                   positionRef: prevPos.id,
-                  comment: `PG_${matchedTrade.exitReason}`,
+                  comment: `LO_${matchedTrade.exitReason}`,
                   idempotencyKey: `xau-exit-${matchedTrade.id}`,
                   source: 'autopilot',
                 });
@@ -1385,15 +1489,17 @@ export default function App() {
 
   useEffect(() => {
     if (!authReady) return;
-    if (!user && navSection !== 'autopilot') return;
+    const isXauActive =
+      navSection === 'autopilot' ||
+      (navSection === 'charts' && chartInstrument === 'xauusd');
     void runXauTick(xauVenue);
     if (!isLive) return;
-    const pollMs = navSection === 'autopilot' ? 5_000 : 15_000;
+    const pollMs = isXauActive ? 5_000 : 18_000;
     const id = window.setInterval(() => {
       void runXauTick();
     }, pollMs);
     return () => window.clearInterval(id);
-  }, [authReady, user, isLive, navSection, xauVenue, runXauTick]);
+  }, [authReady, isLive, navSection, chartInstrument, xauVenue, runXauTick]);
 
   // MT5 Bridge polling & Firebase-authenticated command helpers
   const refreshMt5Status = useCallback(async () => {
@@ -1598,6 +1704,42 @@ export default function App() {
     };
   }, [market, selectedSymbol, timeframe]);
 
+  // Fetch multi-timeframe XAU/USD Spot OHLCV candlesticks when viewing XAUUSD in Charts
+  useEffect(() => {
+    if (navSection !== 'charts' || chartInstrument !== 'xauusd') return;
+    let cancelled = false;
+
+    const loadXauChart = async () => {
+      setXauChartLoading(true);
+      try {
+        const res = await fetch(`/api/market/xauusd/chart?tf=${encodeURIComponent(timeframe)}`);
+        if (!res.ok) return;
+        const payload = (await res.json()) as XauUsdChartResponse;
+        if (!cancelled && Array.isArray(payload.candles) && payload.candles.length > 0) {
+          setXauChartCandlesMap((prev) => ({
+            ...prev,
+            [timeframe]: payload.candles,
+          }));
+        }
+      } catch {
+        // Keep cached XAU/USD candles if network hiccups
+      } finally {
+        if (!cancelled) setXauChartLoading(false);
+      }
+    };
+
+    void loadXauChart();
+    if (!isLive) return () => { cancelled = true; };
+    const pollMs = timeframe === '1m' ? 5_000 : 12_000;
+    const id = window.setInterval(() => {
+      void loadXauChart();
+    }, pollMs);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
+  }, [navSection, chartInstrument, timeframe, isLive]);
+
   const watchlistSet = useMemo(() => new Set(watchlistArr), [watchlistArr]);
 
   const marketStocks = useMemo(
@@ -1610,10 +1752,21 @@ export default function App() {
     [indices, market],
   );
 
-  const stockMap = useMemo(
-    () => new Map(stocks.map((s) => [s.symbol, s])),
-    [stocks],
+  const xauSpotStock = useMemo(
+    () => buildXauUsdStockQuote(xauData?.spot ?? null, xauChartCandlesMap[timeframe] ?? []),
+    [xauData?.spot, xauChartCandlesMap, timeframe],
   );
+  const xauCandlesRef = useRef<Candle[]>([]);
+  xauCandlesRef.current = xauChartCandlesMap[timeframe] ?? [];
+  const prevXauStockRef = useRef<StockQuote | null>(null);
+
+  const stockMap = useMemo(() => {
+    const map = new Map(stocks.map((s) => [s.symbol, s]));
+    if (xauSpotStock.price > 0) {
+      map.set('XAUUSD', xauSpotStock);
+    }
+    return map;
+  }, [stocks, xauSpotStock]);
 
   const sectors = useMemo(
     () => ['All', ...Array.from(new Set(marketStocks.map((s) => s.sector))).sort()],
@@ -1826,6 +1979,8 @@ export default function App() {
     const found = marketStocks.find((s) => s.symbol === selectedSymbol);
     return found ?? marketStocks[0];
   }, [marketStocks, selectedSymbol]);
+
+  const activeChartStock = chartInstrument === 'xauusd' ? xauSpotStock : selectedStock;
 
   const alertCountBySymbol = useMemo(() => {
     const map = new Map<string, number>();
@@ -2049,10 +2204,16 @@ export default function App() {
   };
 
   const handleViewChartForSymbol = (symbol: string) => {
+    if (symbol.toUpperCase() === 'XAUUSD') {
+      setChartInstrument('xauusd');
+      setNavSection('charts');
+      return;
+    }
     const quote = stockMap.get(symbol);
     if (quote && quote.market !== market) {
       setMarket(quote.market);
     }
+    setChartInstrument('equity');
     setSelectedSymbol(symbol);
     setNavSection('charts');
   };
@@ -2403,22 +2564,25 @@ export default function App() {
   const isDark = theme === 'dark';
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900 dark:bg-[#0B0F17] dark:text-slate-100">
+    <div className="min-h-screen flex flex-col bg-[#F3F5F9] text-slate-900 dark:bg-[#060A11] dark:text-slate-100">
       {/* Top Bar Contract: 3 clean single-row zones */}
-      <header className="sticky top-0 z-40 h-14 px-4 lg:px-6 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-[#0B0F17]/95 backdrop-blur flex items-center justify-between gap-8">
-        {/* Zone 1: Single-line brand wordmark */}
+      <header className="sticky top-0 z-40 h-14 px-4 lg:px-6 border-b border-slate-200/90 dark:border-slate-800/90 bg-white/95 dark:bg-[#0B111B]/95 backdrop-blur flex items-center justify-between gap-4 xl:gap-6">
+        {/* Zone 1: Institutional Liquidity Observer Emblem & Wordmark */}
         <button
           type="button"
           onClick={() => handleNavChange('screener')}
-          className="text-lg font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0"
+          className="inline-flex items-center gap-2.5 text-left whitespace-nowrap shrink-0 group"
         >
-          PulseGrid
+          <LiquidityObserverMark />
+          <span className="text-[15px] font-bold tracking-[-0.02em] text-slate-900 dark:text-white group-hover:text-amber-600 dark:group-hover:text-amber-400 transition-colors">
+            Liquidity Observer
+          </span>
         </button>
 
-        {/* Zone 2: 5 concise single-line nav links (desktop) */}
+        {/* Zone 2: Concise single-row navigation */}
         <nav
           aria-label="Primary navigation"
-          className="hidden md:flex items-center gap-6 text-sm font-medium"
+          className="hidden lg:flex items-center gap-4 xl:gap-5 text-[13px] font-medium"
         >
           {NAV_ITEMS.map((item) => {
             const active = navSection === item.id;
@@ -2476,7 +2640,7 @@ export default function App() {
                 )}
                 {active && (
                   <span
-                    className="absolute left-0 right-0 -bottom-[17px] h-[2px] bg-blue-600 dark:bg-blue-500"
+                    className="absolute left-0 right-0 -bottom-[17px] h-[2px] bg-amber-500 dark:bg-amber-400"
                     aria-hidden="true"
                   />
                 )}
@@ -2502,8 +2666,8 @@ export default function App() {
           />
           <button
             type="button"
-            onClick={() => handleOpenAlertModal(selectedStock.symbol)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-md bg-blue-600 text-white hover:bg-blue-700 transition-colors whitespace-nowrap shrink-0"
+            onClick={() => handleOpenAlertModal(activeChartStock.symbol)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md bg-blue-600 text-white hover:bg-blue-700 transition-colors whitespace-nowrap shrink-0"
           >
             <Plus className="w-3.5 h-3.5" aria-hidden="true" />
             New Alert
@@ -2514,7 +2678,7 @@ export default function App() {
       {/* Mobile compact navigation strip */}
       <nav
         aria-label="Mobile navigation"
-        className="md:hidden sticky top-14 z-30 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B0F17] px-3 overflow-x-auto grid-scroll flex items-center gap-1"
+        className="lg:hidden sticky top-14 z-30 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B111B] px-3 overflow-x-auto grid-scroll flex items-center gap-1"
       >
         {NAV_ITEMS.map((item) => {
           const active = navSection === item.id;
@@ -2523,9 +2687,9 @@ export default function App() {
               key={item.id}
               type="button"
               onClick={() => handleNavChange(item.id)}
-              className={`px-3 py-2.5 text-xs font-medium whitespace-nowrap shrink-0 border-b-2 transition-colors ${
+              className={`px-3 py-2 text-xs font-medium whitespace-nowrap shrink-0 border-b-2 transition-colors ${
                 active
-                  ? 'border-blue-600 text-slate-900 dark:text-white'
+                  ? 'border-amber-500 text-slate-900 dark:text-white'
                   : 'border-transparent text-slate-500 dark:text-slate-400'
               }`}
             >
@@ -2542,11 +2706,11 @@ export default function App() {
       </nav>
 
       {/* Workspace utility toolbar below top bar */}
-      <div className="px-4 lg:px-6 py-2.5 border-b border-slate-200/80 dark:border-slate-800/80 bg-slate-100/70 dark:bg-[#0D1320] flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-3">
+      <div className="px-4 lg:px-6 py-2 border-b border-slate-200/80 dark:border-slate-800/80 bg-white/75 dark:bg-[#0A101B] flex flex-col md:flex-row md:items-center md:justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {/* Market switcher */}
           <div
-            className="flex items-center p-0.5 rounded-md bg-slate-200/80 dark:bg-slate-800"
+            className="flex items-center p-0.5 rounded-md bg-slate-200/75 dark:bg-slate-800/80"
             role="group"
             aria-label="Market exchange"
           >
@@ -2555,9 +2719,9 @@ export default function App() {
                 key={code}
                 type="button"
                 onClick={() => handleMarketSwitch(code)}
-                className={`px-3 py-1 text-xs font-semibold rounded transition-colors whitespace-nowrap shrink-0 ${
+                className={`px-2.5 py-1 text-xs font-semibold rounded transition-colors whitespace-nowrap shrink-0 ${
                   market === code
-                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
+                    ? 'bg-white dark:bg-[#0F1725] text-slate-900 dark:text-white shadow-xs'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                 }`}
               >
@@ -2566,19 +2730,52 @@ export default function App() {
             ))}
           </div>
 
+          {/* Live XAU/USD Spot Quick-Jump into XAU/USD Chart */}
+          <button
+            type="button"
+            onClick={() => {
+              setChartInstrument('xauusd');
+              setNavSection('charts');
+            }}
+            title="Open live XAU/USD Spot candlestick chart & 10-layer DOM"
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-xs transition-colors whitespace-nowrap shrink-0 ${
+              navSection === 'charts' && chartInstrument === 'xauusd'
+                ? 'border-amber-500/60 bg-amber-500/12 text-amber-700 dark:text-amber-300'
+                : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] text-slate-700 dark:text-slate-200 hover:border-amber-500/50'
+            }`}
+          >
+            <span className="font-semibold text-amber-600 dark:text-amber-400">XAU/USD</span>
+            <span className="font-mono-num font-semibold">
+              {xauData?.spot ? `$${xauData.spot.price.toFixed(2)}` : 'Spot Chart'}
+            </span>
+            {xauData?.spot && (
+              <span
+                className={`font-mono-num text-[11px] font-medium ${
+                  xauData.spot.changePct >= 0
+                    ? 'text-emerald-600 dark:text-emerald-400'
+                    : 'text-rose-600 dark:text-rose-400'
+                }`}
+              >
+                {formatSignedPct(xauData.spot.changePct)}
+              </span>
+            )}
+          </button>
+        </div>
+
+        <div className="flex items-center justify-between md:justify-end gap-2">
           <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
             <button
               type="button"
               onClick={() => setIsLive((v) => !v)}
               aria-pressed={isLive}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-slate-300/80 dark:border-slate-700 bg-white dark:bg-[#111827] text-slate-700 dark:text-slate-200 hover:border-blue-500/60 transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-slate-300/80 dark:border-slate-700 bg-white dark:bg-[#0F1725] text-slate-700 dark:text-slate-200 hover:border-blue-500/60 transition-colors whitespace-nowrap shrink-0"
             >
               <span
                 className={`w-1.5 h-1.5 rounded-full ${
                   feedStatus === 'error'
                     ? 'bg-rose-500'
                     : isLive && (feedStatus === 'live' || feedStatus === 'partial')
-                      ? 'bg-emerald-500 animate-pulse'
+                      ? 'bg-emerald-500'
                       : 'bg-amber-500'
                 }`}
                 aria-hidden="true"
@@ -2600,7 +2797,7 @@ export default function App() {
               onClick={() => void fetchLiveQuotes(market, true)}
               disabled={isRefreshing}
               aria-label="Refresh live market quotes"
-              className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-300/80 dark:border-slate-700 bg-white dark:bg-[#111827] text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-300/80 dark:border-slate-700 bg-white dark:bg-[#0F1725] text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
             >
               <RefreshCw
                 className={`w-3 h-3 ${isRefreshing ? 'animate-spin' : ''}`}
@@ -2611,40 +2808,40 @@ export default function App() {
             <span className="hidden sm:inline text-[11px] text-slate-500 dark:text-slate-400 font-mono-num">
               {feedStatus === 'loading' && 'Connecting to live exchange feed...'}
               {feedStatus === 'live' &&
-                `Yahoo Finance live · ${lastExchangeTimeMs ? formatTimeShort(lastExchangeTimeMs) : lastFetchedAtMs ? formatTimeShort(lastFetchedAtMs) : '15s poll'}`}
+                `Live · ${lastExchangeTimeMs ? formatTimeShort(lastExchangeTimeMs) : lastFetchedAtMs ? formatTimeShort(lastFetchedAtMs) : '15s poll'}`}
               {feedStatus === 'partial' &&
-                `Live (partial) · ${lastFetchedAtMs ? formatTimeShort(lastFetchedAtMs) : '15s poll'}`}
+                `Partial feed · ${lastFetchedAtMs ? formatTimeShort(lastFetchedAtMs) : '15s poll'}`}
               {feedStatus === 'error' && (feedError ?? 'Live feed unavailable')}
             </span>
           </div>
-        </div>
 
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={handleToggleSound}
-            aria-label={soundEnabled ? 'Mute alert sound' : 'Unmute alert sound'}
-            aria-pressed={soundEnabled}
-            className="p-1.5 rounded-md border border-slate-300/80 dark:border-slate-700 bg-white dark:bg-[#111827] text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-colors"
-          >
-            {soundEnabled ? (
-              <Volume2 className="w-3.5 h-3.5" />
-            ) : (
-              <VolumeX className="w-3.5 h-3.5" />
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={handleToggleTheme}
-            aria-label={`Switch to ${isDark ? 'light' : 'dark'} mode`}
-            className="p-1.5 rounded-md border border-slate-300/80 dark:border-slate-700 bg-white dark:bg-[#111827] text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-colors"
-          >
-            {isDark ? (
-              <Sun className="w-3.5 h-3.5" />
-            ) : (
-              <Moon className="w-3.5 h-3.5" />
-            )}
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={handleToggleSound}
+              aria-label={soundEnabled ? 'Mute alert sound' : 'Unmute alert sound'}
+              aria-pressed={soundEnabled}
+              className="p-1.5 rounded-md border border-slate-300/80 dark:border-slate-700 bg-white dark:bg-[#0F1725] text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-colors"
+            >
+              {soundEnabled ? (
+                <Volume2 className="w-3.5 h-3.5" />
+              ) : (
+                <VolumeX className="w-3.5 h-3.5" />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={handleToggleTheme}
+              aria-label={`Switch to ${isDark ? 'light' : 'dark'} mode`}
+              className="p-1.5 rounded-md border border-slate-300/80 dark:border-slate-700 bg-white dark:bg-[#0F1725] text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-colors"
+            >
+              {isDark ? (
+                <Sun className="w-3.5 h-3.5" />
+              ) : (
+                <Moon className="w-3.5 h-3.5" />
+              )}
+            </button>
+          </div>
         </div>
       </div>
 
@@ -2796,7 +2993,7 @@ export default function App() {
             />
           ))}
 
-        {/* FOREX GOLD FUTURES, 5/10-LAYER DOM, MACRO SENTIMENT & NEWS VIEW */}
+        {/* FOREX GOLD FUTURES, XAU/USD SPOT CHART, 10-LAYER DOM & NEWS VIEW */}
         {navSection === 'gold' && (
           <GoldDeskView
             isDark={isDark}
@@ -2808,6 +3005,11 @@ export default function App() {
               setAutoPilotInitialDesk('xauusd');
               setNavSection('autopilot');
             }}
+            onOpenXauChart={() => {
+              setChartInstrument('xauusd');
+              setNavSection('charts');
+            }}
+            onOpenAlertModal={(sym, price) => handleOpenAlertModal(sym, price)}
           />
         )}
 
@@ -2847,7 +3049,7 @@ export default function App() {
                         className={`inline-flex items-baseline gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 ${
                           active
                             ? 'bg-slate-900 text-white border-slate-900 dark:bg-blue-600 dark:border-blue-600'
-                            : 'bg-white dark:bg-[#111827] border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:border-slate-400 dark:hover:border-slate-600'
+                            : 'bg-white dark:bg-[#0F1725] border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:border-slate-400 dark:hover:border-slate-600'
                         }`}
                       >
                         <span>{tab.label}</span>
@@ -2886,7 +3088,7 @@ export default function App() {
                       }
                       placeholder="Search symbol or sector..."
                       aria-label="Search stocks by symbol, name, or sector"
-                      className="w-48 pl-8 pr-2.5 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#111827] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      className="w-48 pl-8 pr-2.5 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0F1725] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
                     />
                   </div>
 
@@ -2896,7 +3098,7 @@ export default function App() {
                     onChange={(e) =>
                       setFilters((prev) => ({ ...prev, sector: e.target.value }))
                     }
-                    className="px-2.5 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#111827] text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    className="px-2.5 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0F1725] text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
                   >
                     {sectors.map((sec) => (
                       <option key={sec} value={sec}>
@@ -2917,7 +3119,7 @@ export default function App() {
                     }
                     placeholder="Min Chg %"
                     aria-label="Minimum change percentage"
-                    className="w-[104px] px-2.5 py-1.5 text-xs font-mono-num rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#111827] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    className="w-[104px] px-2.5 py-1.5 text-xs font-mono-num rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0F1725] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
                   />
 
                   <input
@@ -2933,14 +3135,14 @@ export default function App() {
                     }
                     placeholder="Min R-Vol"
                     aria-label="Minimum relative volume"
-                    className="w-[104px] px-2.5 py-1.5 text-xs font-mono-num rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#111827] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    className="w-[104px] px-2.5 py-1.5 text-xs font-mono-num rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0F1725] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
                   />
 
                   <button
                     type="button"
                     onClick={() => setFilters(DEFAULT_FILTER)}
                     aria-label="Reset screener filters"
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#111827] text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap shrink-0"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0F1725] text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap shrink-0"
                   >
                     <RotateCcw className="w-3 h-3" aria-hidden="true" />
                     Reset
@@ -3017,7 +3219,10 @@ export default function App() {
                   isWatchlisted={watchlistSet.has(selectedStock.symbol)}
                   onToggleWatchlist={handleToggleWatchlist}
                   onOpenAlertModal={handleOpenAlertModal}
-                  onExpandChart={() => setNavSection('charts')}
+                  onExpandChart={() => {
+                    setChartInstrument('equity');
+                    setNavSection('charts');
+                  }}
                   isDark={isDark}
                   height={370}
                   externalCandles={
@@ -3031,57 +3236,118 @@ export default function App() {
           </div>
         )}
 
-        {/* DEDICATED FULL CHARTS VIEW */}
+        {/* DEDICATED FULL CHARTS VIEW (EQUITIES + XAU/USD SPOT + DOM) */}
         {navSection === 'charts' && (
-          <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_280px] gap-4 items-start">
+          <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_292px] gap-4 items-start">
             <div className="space-y-4 min-w-0">
               <LiveChart
-                stock={selectedStock}
+                stock={activeChartStock}
                 timeframe={timeframe}
                 onTimeframeChange={setTimeframe}
                 overlays={overlays}
                 onToggleOverlay={handleToggleOverlay}
                 alertsForStock={alerts.filter(
-                  (a) => a.symbol === selectedStock.symbol,
+                  (a) => a.symbol === activeChartStock.symbol,
                 )}
-                isWatchlisted={watchlistSet.has(selectedStock.symbol)}
+                isWatchlisted={watchlistSet.has(activeChartStock.symbol)}
                 onToggleWatchlist={handleToggleWatchlist}
                 onOpenAlertModal={handleOpenAlertModal}
                 isDark={isDark}
                 height={470}
                 externalCandles={
-                  chartCandlesMap[`${market}:${selectedStock.symbol}:${timeframe}`]
+                  chartInstrument === 'xauusd'
+                    ? xauChartCandlesMap[timeframe]
+                    : chartCandlesMap[`${market}:${selectedStock.symbol}:${timeframe}`]
                 }
-                chartLoading={chartLoading}
-                chartError={chartError}
+                chartLoading={
+                  chartInstrument === 'xauusd'
+                    ? xauChartLoading && !(xauChartCandlesMap[timeframe]?.length)
+                    : chartLoading
+                }
+                chartError={chartInstrument === 'xauusd' ? null : chartError}
               />
 
-              {market === 'NSE' && (
-                <MarketDepthPanel symbol={selectedStock.symbol} />
+              {chartInstrument === 'xauusd' ? (
+                <XauUsdDomPanel
+                  orderBook={xauData?.orderBook ?? null}
+                  venue={xauVenue}
+                  onVenueChange={(v) => {
+                    setXauVenue(v);
+                    void runXauTick(v);
+                  }}
+                  isDark={isDark}
+                  loading={!xauData}
+                />
+              ) : (
+                market === 'NSE' && (
+                  <MarketDepthPanel symbol={selectedStock.symbol} />
+                )
               )}
             </div>
 
             <aside
               aria-label="Symbol quick selector"
-              className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden"
+              className="bg-white dark:bg-[#0F1725] border border-slate-200/90 dark:border-slate-800/90 rounded-lg overflow-hidden"
             >
-              <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+              {/* Pinned XAU/USD Spot Selector */}
+              <div className="p-2.5 border-b border-slate-200/80 dark:border-slate-800/80 bg-slate-50/70 dark:bg-[#0A101B]">
+                <div className="px-1.5 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  Precious Metals Spot FX
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setChartInstrument('xauusd')}
+                  className={`w-full px-3 py-2.5 rounded-md border flex items-center justify-between text-left transition-colors ${
+                    chartInstrument === 'xauusd'
+                      ? 'border-amber-500/70 bg-amber-500/12'
+                      : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] hover:border-amber-500/50'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-amber-600 dark:text-amber-400">
+                      XAUUSD
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                      Spot Gold · 10L DOM
+                    </div>
+                  </div>
+                  <div className="text-right font-mono-num shrink-0">
+                    <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                      {xauSpotStock.price > 0 ? `$${xauSpotStock.price.toFixed(2)}` : 'Live'}
+                    </div>
+                    <div
+                      className={`text-[11px] ${
+                        xauSpotStock.changePct >= 0
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : 'text-rose-600 dark:text-rose-400'
+                      }`}
+                    >
+                      {xauSpotStock.price > 0 ? formatSignedPct(xauSpotStock.changePct) : '—'}
+                    </div>
+                  </div>
+                </button>
+              </div>
+
+              <div className="px-4 py-2.5 border-b border-slate-200/80 dark:border-slate-800/80 flex items-center justify-between">
                 <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                  {market} Symbols ({marketStocks.length})
+                  {market} Equities ({marketStocks.length})
                 </h3>
                 <span className="text-[11px] font-mono-num text-slate-500 dark:text-slate-400">
                   LTP / Chg
                 </span>
               </div>
-              <div className="max-h-[540px] overflow-y-auto grid-scroll divide-y divide-slate-100 dark:divide-slate-800/70">
+              <div className="max-h-[480px] overflow-y-auto grid-scroll divide-y divide-slate-100 dark:divide-slate-800/70">
                 {marketStocks.map((s) => {
-                  const active = s.symbol === selectedStock.symbol;
+                  const active = chartInstrument === 'equity' && s.symbol === selectedStock.symbol;
                   const up = s.changePct >= 0;
                   return (
                     <button
                       key={s.symbol}
                       type="button"
-                      onClick={() => setSelectedSymbol(s.symbol)}
+                      onClick={() => {
+                        setChartInstrument('equity');
+                        setSelectedSymbol(s.symbol);
+                      }}
                       className={`w-full px-4 py-2.5 flex items-center justify-between text-left transition-colors ${
                         active
                           ? 'bg-blue-50/80 dark:bg-blue-500/15'
@@ -3139,7 +3405,7 @@ export default function App() {
             onToggleSound={handleToggleSound}
             desktopPermission={desktopPermission}
             onRequestDesktopPermission={handleRequestDesktopPermission}
-            onCreateAlert={() => handleOpenAlertModal(selectedStock.symbol)}
+            onCreateAlert={() => handleOpenAlertModal(activeChartStock.symbol)}
             onEditRule={(rule) => {
               setEditingRule(rule);
               setModalSymbol(rule.symbol);
@@ -3183,9 +3449,9 @@ export default function App() {
       </main>
 
       {/* Quiet minimal footer */}
-      <footer className="mt-8 border-t border-slate-200 dark:border-slate-800 px-4 lg:px-6 py-4 text-xs text-slate-500 dark:text-slate-400 flex flex-wrap items-center justify-between gap-2">
-        <span>PulseGrid · Intraday Stock Screener & Live Charting</span>
-        <span>Live quotes & intraday bars powered by Yahoo Finance (15s refresh).</span>
+      <footer className="mt-8 border-t border-slate-200/80 dark:border-slate-800/80 px-4 lg:px-6 py-4 text-xs text-slate-500 dark:text-slate-400 flex flex-wrap items-center justify-between gap-2">
+        <span>Liquidity Observer · Institutional Equities, XAU/USD &amp; Execution Terminal</span>
+        <span>Live quotes &amp; order book feeds refresh continuously.</span>
       </footer>
 
       {/* Alert Creation / Edit Modal */}
@@ -3195,7 +3461,7 @@ export default function App() {
           setModalOpen(false);
           setEditingRule(null);
         }}
-        stocks={marketStocks}
+        stocks={xauSpotStock.price > 0 ? [xauSpotStock, ...marketStocks] : marketStocks}
         market={market}
         initialSymbol={modalSymbol}
         initialPrice={modalPresetPrice}

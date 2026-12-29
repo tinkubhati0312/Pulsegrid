@@ -212,7 +212,7 @@ function EquityCurveChart({
                   cy={cy}
                   r={isHovered ? 5 : p.isLive ? 4.5 : 3}
                   fill={stroke}
-                  stroke={isDark ? '#111827' : '#ffffff'}
+                  stroke={isDark ? '#0F1725' : '#ffffff'}
                   strokeWidth={isHovered ? 2 : 1.5}
                 />
               )}
@@ -277,7 +277,7 @@ function EquityCurveChart({
 
       {activePoint && (
         <div
-          className="pointer-events-none absolute top-1 left-16 px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-[#0B0F17]/95 shadow-sm text-[11px] font-mono-num"
+          className="pointer-events-none absolute top-1 left-16 px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-[#0A101B]/95 shadow-sm text-[11px] font-mono-num"
         >
           <div className="font-semibold text-slate-900 dark:text-white">
             {activePoint.contractLabel}{' '}
@@ -420,7 +420,7 @@ function DailyPnLBarsChart({
       </svg>
 
       {active && (
-        <div className="pointer-events-none absolute top-1 right-2 px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-[#0B0F17]/95 shadow-sm text-[11px] font-mono-num">
+        <div className="pointer-events-none absolute top-1 right-2 px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-[#0A101B]/95 shadow-sm text-[11px] font-mono-num">
           <div className="font-semibold text-slate-900 dark:text-white">{active.label}</div>
           <div
             className={
@@ -487,7 +487,7 @@ export function PnLAccountView({
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `pulsegrid-pnl-${market.toLowerCase()}-${timeframe.toLowerCase()}.csv`;
+    link.download = `liquidity-observer-pnl-${market.toLowerCase()}-${timeframe.toLowerCase()}.csv`;
     link.click();
     URL.revokeObjectURL(url);
   };
@@ -510,7 +510,7 @@ export function PnLAccountView({
   return (
     <div className="space-y-4">
       {/* Header Toolbar */}
-      <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
+      <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
             <Wallet className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" aria-hidden="true" />
@@ -531,7 +531,7 @@ export function PnLAccountView({
           <div
             role="group"
             aria-label="Performance timeframe"
-            className="inline-flex rounded-md border border-slate-200 dark:border-slate-700 bg-slate-100/80 dark:bg-[#0B0F17] p-0.5"
+            className="inline-flex rounded-md border border-slate-200 dark:border-slate-700 bg-slate-100/80 dark:bg-[#0A101B] p-0.5"
           >
             {TIMEFRAMES.map((tf) => {
               const active = timeframe === tf.id;
@@ -557,7 +557,7 @@ export function PnLAccountView({
           <div
             role="group"
             aria-label="Instrument filter"
-            className="inline-flex rounded-md border border-slate-200 dark:border-slate-700 bg-slate-100/80 dark:bg-[#0B0F17] p-0.5"
+            className="inline-flex rounded-md border border-slate-200 dark:border-slate-700 bg-slate-100/80 dark:bg-[#0A101B] p-0.5"
           >
             {INSTRUMENT_FILTERS.map((inst) => {
               const active = instrumentFilter === inst.id;
@@ -583,7 +583,7 @@ export function PnLAccountView({
             type="button"
             onClick={handleExportCSV}
             disabled={report.filteredClosedTrades.length === 0}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0B0F17] text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40 transition-colors whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0A101B] text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40 transition-colors whitespace-nowrap"
           >
             <Download className="w-3.5 h-3.5" aria-hidden="true" />
             CSV
@@ -602,7 +602,7 @@ export function PnLAccountView({
 
       {/* Primary Trading Account KPI Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
-        <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] px-3.5 py-3">
+        <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] px-3.5 py-3">
           <div className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
             Net Account Equity
           </div>
@@ -625,7 +625,7 @@ export function PnLAccountView({
           </div>
         </div>
 
-        <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] px-3.5 py-3">
+        <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] px-3.5 py-3">
           <div className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
             Realized P&amp;L
           </div>
@@ -646,7 +646,7 @@ export function PnLAccountView({
           </div>
         </div>
 
-        <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] px-3.5 py-3">
+        <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] px-3.5 py-3">
           <div className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
             Open MTM / Margin
           </div>
@@ -666,7 +666,7 @@ export function PnLAccountView({
           </div>
         </div>
 
-        <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] px-3.5 py-3">
+        <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] px-3.5 py-3">
           <div className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
             Win Rate / PF
           </div>
@@ -681,7 +681,7 @@ export function PnLAccountView({
           </div>
         </div>
 
-        <div className="col-span-2 lg:col-span-1 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] px-3.5 py-3">
+        <div className="col-span-2 lg:col-span-1 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] px-3.5 py-3">
           <div className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
             Max Drawdown
           </div>
@@ -705,7 +705,7 @@ export function PnLAccountView({
 
       {/* Equity Curve + Daily P&L Bar Chart */}
       <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.75fr)_minmax(300px,1fr)] gap-4">
-        <section className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-4">
+        <section className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] p-4">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
             <div>
               <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
@@ -740,7 +740,7 @@ export function PnLAccountView({
           />
         </section>
 
-        <section className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-4">
+        <section className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] p-4">
           <div className="flex items-center justify-between gap-2 mb-2">
             <div>
               <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
@@ -755,7 +755,7 @@ export function PnLAccountView({
       </div>
 
       {/* Detailed Statistics Grid */}
-      <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] px-4 py-3 grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-x-4 gap-y-3">
+      <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] px-4 py-3 grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-x-4 gap-y-3">
         <div>
           <div className="text-[10px] uppercase tracking-wider text-slate-400">Avg Win</div>
           <div className="mt-0.5 text-xs font-semibold font-mono-num text-emerald-600 dark:text-emerald-400">
@@ -823,7 +823,7 @@ export function PnLAccountView({
       </div>
 
       {/* Detailed Ledger & Breakdown Section */}
-      <section className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] overflow-hidden">
+      <section className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] overflow-hidden">
         <div className="px-4 pt-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-4 overflow-x-auto grid-scroll">
             {[
@@ -862,10 +862,10 @@ export function PnLAccountView({
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   placeholder="Filter symbol or sector..."
-                  className="pl-7 pr-2.5 py-1 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0B0F17] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 w-44 focus:outline-none focus:border-blue-500"
+                  className="pl-7 pr-2.5 py-1 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0A101B] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 w-44 focus:outline-none focus:border-blue-500"
                 />
               </div>
-              <div className="inline-flex rounded-md border border-slate-200 dark:border-slate-700 bg-slate-100/80 dark:bg-[#0B0F17] p-0.5">
+              <div className="inline-flex rounded-md border border-slate-200 dark:border-slate-700 bg-slate-100/80 dark:bg-[#0A101B] p-0.5">
                 {(['ALL', 'WIN', 'LOSS'] as const).map((o) => (
                   <button
                     key={o}
@@ -959,7 +959,7 @@ export function PnLAccountView({
               </div>
             ) : (
               <table className="w-full text-xs">
-                <thead className="bg-slate-50/80 dark:bg-[#0B0F17]/60 text-[10px] uppercase tracking-wider text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
+                <thead className="bg-slate-50/80 dark:bg-[#0A101B]/60 text-[10px] uppercase tracking-wider text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
                   <tr>
                     <th className="py-2.5 px-4 text-left font-semibold">Closed</th>
                     <th className="py-2.5 px-3 text-left font-semibold">Contract</th>
@@ -1049,7 +1049,7 @@ export function PnLAccountView({
               </div>
             ) : (
               <table className="w-full text-xs">
-                <thead className="bg-slate-50/80 dark:bg-[#0B0F17]/60 text-[10px] uppercase tracking-wider text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
+                <thead className="bg-slate-50/80 dark:bg-[#0A101B]/60 text-[10px] uppercase tracking-wider text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
                   <tr>
                     <th className="py-2.5 px-4 text-left font-semibold">Date</th>
                     <th className="py-2.5 px-3 text-right font-semibold">Exits</th>
@@ -1236,7 +1236,7 @@ export function PnLAccountView({
               </div>
             ) : (
               <table className="w-full text-xs">
-                <thead className="bg-slate-50/80 dark:bg-[#0B0F17]/60 text-[10px] uppercase tracking-wider text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
+                <thead className="bg-slate-50/80 dark:bg-[#0A101B]/60 text-[10px] uppercase tracking-wider text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
                   <tr>
                     <th className="py-2.5 px-4 text-left font-semibold">Exit Reason</th>
                     <th className="py-2.5 px-3 text-right font-semibold">Count</th>

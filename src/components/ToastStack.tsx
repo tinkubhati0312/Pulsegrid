@@ -21,7 +21,7 @@ export function ToastStack({ toasts, onDismiss, onViewChart }: ToastStackProps) 
         <div
           key={toast.id}
           role="status"
-          className="toast-enter pointer-events-auto rounded-lg border border-amber-500/50 bg-white dark:bg-[#111827] shadow-lg p-3.5"
+          className="toast-enter pointer-events-auto rounded-lg border border-amber-500/50 bg-white dark:bg-[#0F1725] shadow-lg p-3.5"
         >
           <div className="flex items-start gap-2.5">
             <div className="mt-0.5 text-amber-500 shrink-0">

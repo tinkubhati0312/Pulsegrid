@@ -754,3 +754,12 @@ export interface Mt5StatusResponse {
   serverTime: number;
 }
 
+export interface XauUsdChartResponse {
+  symbol: 'XAUUSD';
+  timeframe: Timeframe;
+  source: 'okx_xau_swap';
+  fetchedAt: number;
+  candles: Candle[];
+  spot: XauUsdSpotQuote | null;
+}
+

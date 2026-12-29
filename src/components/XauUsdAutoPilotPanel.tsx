@@ -306,7 +306,7 @@ function XauTradeLevelsChart({
       </svg>
 
       {active && (
-        <div className="pointer-events-none absolute top-1 left-14 px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-[#0B0F17]/95 text-[11px] font-mono-num text-slate-900 dark:text-slate-100">
+        <div className="pointer-events-none absolute top-1 left-14 px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-[#0A101B]/95 text-[11px] font-mono-num text-slate-900 dark:text-slate-100">
           ${active.price.toFixed(2)}{' '}
           <span className="text-slate-400">
             ·{' '}
@@ -395,7 +395,7 @@ export function XauUsdAutoPilotPanel({
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `pulsegrid-xauusd-trades-${new Date().toISOString().slice(0, 10)}.csv`;
+    link.download = `liquidity-observer-xauusd-trades-${new Date().toISOString().slice(0, 10)}.csv`;
     link.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
@@ -434,7 +434,7 @@ export function XauUsdAutoPilotPanel({
   return (
     <div className="space-y-5">
       {/* Control Banner */}
-      <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
             <Activity className="w-4 h-4 text-amber-500 shrink-0" aria-hidden="true" />
@@ -626,7 +626,7 @@ export function XauUsdAutoPilotPanel({
       {showSettings && (
         <section
           aria-label="XAUUSD Auto-Pilot settings"
-          className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] space-y-3"
+          className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] space-y-3"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
@@ -783,7 +783,7 @@ export function XauUsdAutoPilotPanel({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         <section
           aria-label="XAUUSD macro bias and spread tiers"
-          className="lg:col-span-7 p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] space-y-3"
+          className="lg:col-span-7 p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] space-y-3"
         >
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <div>
@@ -880,7 +880,7 @@ export function XauUsdAutoPilotPanel({
 
         <section
           aria-label="XAUUSD paper account summary"
-          className="lg:col-span-5 p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] flex flex-col justify-between gap-3"
+          className="lg:col-span-5 p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] flex flex-col justify-between gap-3"
         >
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
@@ -952,7 +952,7 @@ export function XauUsdAutoPilotPanel({
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
         <section
           aria-label="Live XAUUSD trade levels chart"
-          className="xl:col-span-7 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-4 flex flex-col justify-between"
+          className="xl:col-span-7 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] p-4 flex flex-col justify-between"
         >
           <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
             <div>
@@ -1038,7 +1038,7 @@ export function XauUsdAutoPilotPanel({
       {/* Row 3: Automated XAUUSD Trade Setups */}
       <section
         aria-label="Automated XAUUSD trade setups"
-        className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] overflow-hidden"
+        className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] overflow-hidden"
       >
         <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -1281,7 +1281,7 @@ export function XauUsdAutoPilotPanel({
       {/* Row 4: Open XAUUSD Positions & Trade Journal */}
       <section
         aria-label="XAUUSD positions and trade journal"
-        className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] overflow-hidden"
+        className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] overflow-hidden"
       >
         <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-4">
