@@ -26,6 +26,9 @@ import type {
   GoldVenueCode,
   MarketBiasReport,
   MarketCode,
+  Mt5CreateOrderInput,
+  Mt5Settings,
+  Mt5StatusResponse,
   OISummaryItem,
   PaperPosition,
   XauUsdResponse,
@@ -41,6 +44,7 @@ import {
   type XauUsdTradePlan,
 } from '../utils/xauusdAutoTrader';
 import { GoldAutoPilotPanel } from './GoldAutoPilotPanel';
+import { Mt5BridgePanel } from './Mt5BridgePanel';
 import { XauUsdAutoPilotPanel } from './XauUsdAutoPilotPanel';
 import {
   buildBrokerTicketText,
@@ -69,7 +73,7 @@ interface AutoPilotViewProps {
   oiSummaryBySymbol?: Map<string, OISummaryItem>;
   onOpenOI?: (symbol: string) => void;
   onOpenPnL?: () => void;
-  initialDesk?: 'equities' | 'gold' | 'xauusd';
+  initialDesk?: 'equities' | 'gold' | 'xauusd' | 'mt5';
   goldDesk?: GoldDeskResponse | null;
   goldNews?: GoldNewsResponse | null;
   goldRules?: GoldAutoRules;
@@ -85,6 +89,14 @@ interface AutoPilotViewProps {
   onUpdateXauRules?: (patch: Partial<XauUsdAutoRules>) => void;
   onExecuteXauPlan?: (plan: XauUsdTradePlan) => void;
   onResetXauPaper?: () => void;
+  mt5Status?: Mt5StatusResponse | null;
+  mt5Loading?: boolean;
+  mt5Error?: string | null;
+  onRefreshMt5?: () => void;
+  onUpdateMt5Settings?: (patch: Partial<Mt5Settings>) => Promise<void>;
+  onPunchMt5?: (input: Mt5CreateOrderInput) => Promise<{ ok: boolean; error?: string }>;
+  onCancelMt5Order?: (orderId: string) => Promise<void>;
+  onKillSwitchMt5?: (active: boolean, closeAll: boolean) => Promise<void>;
 }
 
 const EXIT_REASON_LABELS: Record<ClosedPaperTrade['exitReason'], string> = {
@@ -126,8 +138,16 @@ export function AutoPilotView({
   onUpdateXauRules,
   onExecuteXauPlan,
   onResetXauPaper,
+  mt5Status = null,
+  mt5Loading = false,
+  mt5Error = null,
+  onRefreshMt5,
+  onUpdateMt5Settings,
+  onPunchMt5,
+  onCancelMt5Order,
+  onKillSwitchMt5,
 }: AutoPilotViewProps) {
-  const [deskTab, setDeskTab] = useState<'equities' | 'gold' | 'xauusd'>(initialDesk);
+  const [deskTab, setDeskTab] = useState<'equities' | 'gold' | 'xauusd' | 'mt5'>(initialDesk);
   const [setupFilter, setSetupFilter] = useState<'top5' | 'qualified' | 'all'>('top5');
   const [showSettings, setShowSettings] = useState(false);
   const [copiedSymbol, setCopiedSymbol] = useState<string | null>(null);
@@ -307,6 +327,34 @@ export function AutoPilotView({
                 )}
               </button>
             )}
+            {onUpdateMt5Settings && onPunchMt5 && onCancelMt5Order && onKillSwitchMt5 && onRefreshMt5 && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={deskTab === 'mt5'}
+                onClick={() => setDeskTab('mt5')}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded font-semibold transition-colors whitespace-nowrap ${
+                  deskTab === 'mt5'
+                    ? 'bg-white dark:bg-slate-900 text-emerald-600 dark:text-emerald-400 shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                }`}
+              >
+                <span>MT5 Bridge</span>
+                {mt5Status?.settings.killSwitchActive ? (
+                  <span className="font-mono-num text-[10px] font-bold text-rose-600 dark:text-rose-400">
+                    HALT
+                  </span>
+                ) : mt5Status?.settings.autoPunch ? (
+                  <span className="font-mono-num text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
+                    ON
+                  </span>
+                ) : (mt5Status?.queuedCount ?? 0) > 0 ? (
+                  <span className="font-mono-num text-[10px] font-bold text-blue-600 dark:text-blue-400">
+                    {mt5Status?.queuedCount}
+                  </span>
+                ) : null}
+              </button>
+            )}
           </div>
           {deskTab === 'gold' && goldDesk?.gold && (
             <span className="text-[11px] font-mono-num text-slate-500 dark:text-slate-400">
@@ -317,6 +365,14 @@ export function AutoPilotView({
             <span className="text-[11px] font-mono-num text-slate-500 dark:text-slate-400">
               XAU/USD Spot · <strong className="text-amber-600 dark:text-amber-400">${xauData.spot.price.toFixed(2)}</strong>
               <span className="ml-2 text-slate-400">Spread ${xauData.spot.spread.toFixed(2)}</span>
+            </span>
+          )}
+          {deskTab === 'mt5' && mt5Status && (
+            <span className="text-[11px] font-mono-num text-slate-500 dark:text-slate-400">
+              Mode <strong className="text-slate-800 dark:text-slate-200 uppercase">{mt5Status.settings.executionMode.replace('_', ' ')}</strong>
+              <span className="ml-2 text-slate-400">
+                {mt5Status.ordersToday}/{mt5Status.settings.maxOrdersPerDay} today
+              </span>
             </span>
           )}
         </div>
@@ -350,6 +406,22 @@ export function AutoPilotView({
           onClosePosition={onClosePosition}
           onResetXauPaper={onResetXauPaper}
           onOpenGoldDesk={onOpenGoldDesk}
+          mt5Status={mt5Status}
+          onPunchMt5={onPunchMt5}
+          onOpenMt5Tab={() => setDeskTab('mt5')}
+        />
+      ) : deskTab === 'mt5' && onUpdateMt5Settings && onPunchMt5 && onCancelMt5Order && onKillSwitchMt5 && onRefreshMt5 ? (
+        <Mt5BridgePanel
+          status={mt5Status}
+          loading={mt5Loading}
+          error={mt5Error}
+          liveXauPrice={xauData?.spot?.price ?? 0}
+          liveXauSpread={xauData?.spot?.spread ?? 0}
+          onRefresh={onRefreshMt5}
+          onUpdateSettings={onUpdateMt5Settings}
+          onPunchOrder={onPunchMt5}
+          onCancelOrder={onCancelMt5Order}
+          onKillSwitch={onKillSwitchMt5}
         />
       ) : (
       <>

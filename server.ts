@@ -1,4 +1,5 @@
 import express from 'express';
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -18,6 +19,8 @@ import type {
   MarketDepthResponse,
   MarketIndex,
   MarketQuotesResponse,
+  Mt5CreateOrderInput,
+  Mt5Settings,
   OISnapshotResponse,
   OISummaryItem,
   OISummaryResponse,
@@ -55,6 +58,13 @@ import {
   type RawBookTuple,
   type RawCalendarEvent,
 } from './src/utils/goldAnalytics.ts';
+import {
+  Mt5QueueStore,
+  buildMt5ExpertAdvisorMq5,
+  sanitizeOriginForMql5,
+  type Mt5AckPayload,
+  type Mt5HeartbeatPayload,
+} from './src/utils/mt5Bridge.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -442,6 +452,7 @@ app.use((_req, res, next) => {
   res.setHeader('Referrer-Policy', 'no-referrer');
   next();
 });
+app.use(express.json({ limit: '64kb' }));
 
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true });
@@ -1556,6 +1567,350 @@ app.get('/api/market/gold-news', async (req, res) => {
       error: err instanceof Error ? err.message : 'Unable to load gold macro news.',
     });
   }
+});
+
+// ============================================================================
+// MetaTrader 5 (MT5) Auto-Trade Bridge API
+// - Secrets live strictly in server process.env (MT5_BRIDGE_SECRET, METAAPI_*)
+// - Browser mutations & status require a verified Firebase ID token
+// - MT5 Expert Advisor polling endpoints require constant-time X-MT5-Token
+// ============================================================================
+
+const mt5Store = new Mt5QueueStore();
+const MT5_METAAPI_BASE = 'https://mt-client-api-v1.agiliumtrade.agiliumtrade.ai';
+
+function loadFirebaseWebApiKey(): string {
+  try {
+    const cfgPath = path.resolve(__dirname, 'firebase-applet-config.json');
+    if (!fs.existsSync(cfgPath)) return '';
+    const raw = JSON.parse(fs.readFileSync(cfgPath, 'utf-8')) as { apiKey?: string };
+    return typeof raw.apiKey === 'string' ? raw.apiKey.trim() : '';
+  } catch {
+    return '';
+  }
+}
+
+const FIREBASE_WEB_API_KEY = loadFirebaseWebApiKey();
+
+interface VerifiedUser {
+  uid: string;
+  email: string;
+}
+
+const verifiedTokenCache = new Map<string, { user: VerifiedUser; expiresAt: number }>();
+
+function extractBearerToken(req: express.Request): string {
+  const auth = req.headers.authorization;
+  if (typeof auth === 'string' && auth.startsWith('Bearer ')) {
+    return auth.slice(7).trim();
+  }
+  return '';
+}
+
+async function verifyFirebaseIdToken(req: express.Request): Promise<VerifiedUser | null> {
+  const token = extractBearerToken(req);
+  if (!token || token.length < 20 || !FIREBASE_WEB_API_KEY) return null;
+
+  const cacheKey = crypto.createHash('sha256').update(token).digest('hex');
+  const cached = verifiedTokenCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.user;
+  }
+
+  try {
+    const lookupUrl = `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(FIREBASE_WEB_API_KEY)}`;
+    const resp = await fetch(lookupUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ idToken: token }),
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!resp.ok) return null;
+    const data = (await resp.json()) as {
+      users?: Array<{ localId?: string; email?: string; disabled?: boolean }>;
+    };
+    const account = data.users?.[0];
+    if (!account?.localId || account.disabled) return null;
+    const verified: VerifiedUser = {
+      uid: account.localId,
+      email: account.email ?? account.localId,
+    };
+    if (verifiedTokenCache.size > 128) {
+      verifiedTokenCache.clear();
+    }
+    verifiedTokenCache.set(cacheKey, { user: verified, expiresAt: Date.now() + 60_000 });
+    return verified;
+  } catch {
+    return null;
+  }
+}
+
+function getMt5ConfigFlags() {
+  const eaSecret = (process.env.MT5_BRIDGE_SECRET ?? '').trim();
+  const metaToken = (process.env.METAAPI_TOKEN ?? '').trim();
+  const metaAccount = (process.env.METAAPI_ACCOUNT_ID ?? '').trim();
+  return {
+    eaSecretConfigured: eaSecret.length >= 8,
+    metaApiConfigured: metaToken.length >= 10 && metaAccount.length >= 6,
+  };
+}
+
+function checkMt5BridgeToken(req: express.Request): { ok: true } | { ok: false; status: number; error: string } {
+  const expected = (process.env.MT5_BRIDGE_SECRET ?? '').trim();
+  if (expected.length < 8) {
+    return {
+      ok: false,
+      status: 503,
+      error: 'MT5_BRIDGE_SECRET is not configured on the server.',
+    };
+  }
+  const headerToken = req.headers['x-mt5-token'];
+  const provided = (
+    typeof headerToken === 'string' ? headerToken.trim() : extractBearerToken(req)
+  );
+  if (!provided) {
+    return { ok: false, status: 401, error: 'Missing X-MT5-Token header.' };
+  }
+  const expectedBuf = Buffer.from(expected, 'utf8');
+  const providedBuf = Buffer.from(provided, 'utf8');
+  if (expectedBuf.length !== providedBuf.length || !crypto.timingSafeEqual(expectedBuf, providedBuf)) {
+    return { ok: false, status: 401, error: 'Invalid MT5 bridge token.' };
+  }
+  return { ok: true };
+}
+
+async function forwardOrderToMetaApi(
+  order: {
+    action: string;
+    brokerSymbol: string;
+    lots: number;
+    stopLoss: number;
+    target: number;
+    comment: string;
+    ticket?: number;
+  },
+): Promise<{ ok: boolean; fillPrice?: number; brokerTicket?: number; retcode?: number; error?: string }> {
+  const token = (process.env.METAAPI_TOKEN ?? '').trim();
+  const accountId = (process.env.METAAPI_ACCOUNT_ID ?? '').trim();
+  if (!token || !accountId || !/^[A-Za-z0-9-]+$/.test(accountId)) {
+    return { ok: false, error: 'MetaApi server credentials are not configured.' };
+  }
+
+  let body: Record<string, unknown>;
+  if (order.action === 'BUY') {
+    body = {
+      actionType: 'ORDER_TYPE_BUY',
+      symbol: order.brokerSymbol,
+      volume: order.lots,
+      ...(order.stopLoss > 0 ? { stopLoss: order.stopLoss } : {}),
+      ...(order.target > 0 ? { takeProfit: order.target } : {}),
+      comment: order.comment,
+    };
+  } else if (order.action === 'SELL') {
+    body = {
+      actionType: 'ORDER_TYPE_SELL',
+      symbol: order.brokerSymbol,
+      volume: order.lots,
+      ...(order.stopLoss > 0 ? { stopLoss: order.stopLoss } : {}),
+      ...(order.target > 0 ? { takeProfit: order.target } : {}),
+      comment: order.comment,
+    };
+  } else if (order.action === 'CLOSE' && order.ticket) {
+    body = { actionType: 'POSITION_CLOSE_ID', positionId: String(order.ticket) };
+  } else if (order.action === 'CLOSE' || order.action === 'CLOSE_ALL') {
+    body = { actionType: 'POSITIONS_CLOSE_SYMBOL', symbol: order.brokerSymbol };
+  } else if (order.action === 'MODIFY_SL' && order.ticket) {
+    body = {
+      actionType: 'POSITION_MODIFY',
+      positionId: String(order.ticket),
+      stopLoss: order.stopLoss,
+      ...(order.target > 0 ? { takeProfit: order.target } : {}),
+    };
+  } else {
+    return { ok: false, error: `MetaApi action ${order.action} requires an MT5 position ticket.` };
+  }
+
+  try {
+    const url = `${MT5_METAAPI_BASE}/users/current/accounts/${encodeURIComponent(accountId)}/trade`;
+    const resp = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'auth-token': token,
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(10_000),
+    });
+    const data = (await resp.json().catch(() => ({}))) as {
+      numericCode?: number;
+      stringCode?: string;
+      message?: string;
+      orderId?: string | number;
+      positionId?: string | number;
+      openPrice?: number;
+    };
+    if (!resp.ok) {
+      return {
+        ok: false,
+        retcode: data.numericCode,
+        error: data.message ?? data.stringCode ?? `MetaApi HTTP ${resp.status}`,
+      };
+    }
+    const ticketNum = Number(data.orderId ?? data.positionId);
+    return {
+      ok: true,
+      fillPrice: typeof data.openPrice === 'number' ? data.openPrice : undefined,
+      brokerTicket: Number.isFinite(ticketNum) && ticketNum > 0 ? ticketNum : undefined,
+      retcode: data.numericCode,
+    };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'MetaApi request failed.' };
+  }
+}
+
+function getSafeRequestOrigin(req: express.Request): string {
+  const envUrl = (process.env.APP_URL ?? '').trim();
+  if (envUrl && envUrl !== 'MY_APP_URL') {
+    return sanitizeOriginForMql5(envUrl);
+  }
+  const proto = String(req.headers['x-forwarded-proto'] ?? req.protocol ?? 'https')
+    .split(',')[0]
+    .trim();
+  const host = String(req.headers['x-forwarded-host'] ?? req.headers.host ?? '')
+    .split(',')[0]
+    .trim();
+  return sanitizeOriginForMql5(`${proto}://${host}`);
+}
+
+app.get('/api/mt5/status', async (req, res) => {
+  const user = await verifyFirebaseIdToken(req);
+  if (!user) {
+    res.status(401).json({ error: 'Authentication required.' });
+    return;
+  }
+  res.json(mt5Store.getStatus(getMt5ConfigFlags()));
+});
+
+app.post('/api/mt5/settings', async (req, res) => {
+  const user = await verifyFirebaseIdToken(req);
+  if (!user) {
+    res.status(401).json({ error: 'Authentication required.' });
+    return;
+  }
+  const patch = (req.body ?? {}) as Partial<Mt5Settings>;
+  mt5Store.updateSettings(patch);
+  res.json(mt5Store.getStatus(getMt5ConfigFlags()));
+});
+
+app.post('/api/mt5/orders', async (req, res) => {
+  const user = await verifyFirebaseIdToken(req);
+  if (!user) {
+    res.status(401).json({ error: 'Authentication required.' });
+    return;
+  }
+  const input = (req.body ?? {}) as Mt5CreateOrderInput;
+  const result = mt5Store.enqueue(input, user.email || user.uid);
+  if (result.error || !result.order) {
+    res.status(400).json({ error: result.error ?? 'Order rejected.' });
+    return;
+  }
+
+  let finalOrder = result.order;
+  if (!result.duplicate && finalOrder.mode === 'metaapi' && finalOrder.status === 'QUEUED') {
+    const flags = getMt5ConfigFlags();
+    if (!flags.metaApiConfigured) {
+      finalOrder =
+        mt5Store.markOrderResult(finalOrder.id, {
+          status: 'REJECTED',
+          error: 'METAAPI_TOKEN or METAAPI_ACCOUNT_ID is not configured on the server.',
+        }) ?? finalOrder;
+    } else {
+      const forwarded = await forwardOrderToMetaApi(finalOrder);
+      finalOrder =
+        mt5Store.markOrderResult(finalOrder.id, {
+          status: forwarded.ok ? 'FILLED' : 'REJECTED',
+          fillPrice: forwarded.fillPrice,
+          brokerTicket: forwarded.brokerTicket,
+          retcode: forwarded.retcode,
+          error: forwarded.error,
+        }) ?? finalOrder;
+    }
+  }
+
+  res.status(result.duplicate ? 200 : 201).json({
+    order: finalOrder,
+    duplicate: result.duplicate,
+    status: mt5Store.getStatus(getMt5ConfigFlags()),
+  });
+});
+
+app.post('/api/mt5/orders/:id/cancel', async (req, res) => {
+  const user = await verifyFirebaseIdToken(req);
+  if (!user) {
+    res.status(401).json({ error: 'Authentication required.' });
+    return;
+  }
+  const id = String(req.params.id ?? '').trim();
+  const cancelled = mt5Store.cancelOrder(id, `Cancelled by ${user.email || user.uid}`);
+  if (!cancelled) {
+    res.status(404).json({ error: 'Queued order not found or already dispatched.' });
+    return;
+  }
+  res.json({ order: cancelled, status: mt5Store.getStatus(getMt5ConfigFlags()) });
+});
+
+app.post('/api/mt5/kill-switch', async (req, res) => {
+  const user = await verifyFirebaseIdToken(req);
+  if (!user) {
+    res.status(401).json({ error: 'Authentication required.' });
+    return;
+  }
+  const active = Boolean((req.body as { active?: boolean })?.active ?? true);
+  const closeAll = Boolean((req.body as { closeAll?: boolean })?.closeAll ?? false);
+  const outcome = mt5Store.triggerKillSwitch(active, closeAll, user.email || user.uid);
+  res.json({
+    cancelledCount: outcome.cancelledCount,
+    closeAllOrder: outcome.closeAllOrder,
+    status: mt5Store.getStatus(getMt5ConfigFlags()),
+  });
+});
+
+app.get('/api/mt5/ea/download', (req, res) => {
+  const origin = getSafeRequestOrigin(req);
+  const settings = mt5Store.getSettings();
+  const mq5 = buildMt5ExpertAdvisorMq5(origin, settings.magicNumber, settings.slippagePoints);
+  res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+  res.setHeader('Content-Disposition', 'attachment; filename="PulseGrid_MT5_Bridge.mq5"');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Cache-Control', 'no-store');
+  res.send(mq5);
+});
+
+app.post('/api/mt5/bridge/poll', (req, res) => {
+  const auth = checkMt5BridgeToken(req);
+  if (!auth.ok) {
+    res.status(auth.status).json({ error: auth.error });
+    return;
+  }
+  const heartbeat = (req.body ?? {}) as Mt5HeartbeatPayload;
+  mt5Store.recordHeartbeat(heartbeat);
+  const orders = mt5Store.claimPendingOrders();
+  res.json({ ok: true, serverTime: Date.now(), orders });
+});
+
+app.post('/api/mt5/bridge/ack', (req, res) => {
+  const auth = checkMt5BridgeToken(req);
+  if (!auth.ok) {
+    res.status(auth.status).json({ error: auth.error });
+    return;
+  }
+  const ack = (req.body ?? {}) as Mt5AckPayload;
+  const updated = mt5Store.acknowledgeOrder(ack);
+  if (!updated) {
+    res.status(404).json({ error: 'Order command not found.' });
+    return;
+  }
+  res.json({ ok: true, order: updated });
 });
 
 async function startServer() {

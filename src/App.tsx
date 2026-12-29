@@ -65,6 +65,9 @@ import type {
   MarketCode,
   MarketIndex,
   MarketQuotesResponse,
+  Mt5CreateOrderInput,
+  Mt5Settings,
+  Mt5StatusResponse,
   NavSection,
   OISummaryItem,
   OISummaryResponse,
@@ -357,7 +360,7 @@ export default function App() {
   oiSummaryRef.current = oiSummaryBySymbol;
 
   // Gold Futures & XAUUSD Spot Auto-Pilot state & live refs
-  const [autoPilotInitialDesk, setAutoPilotInitialDesk] = useState<'equities' | 'gold' | 'xauusd'>('equities');
+  const [autoPilotInitialDesk, setAutoPilotInitialDesk] = useState<'equities' | 'gold' | 'xauusd' | 'mt5'>('equities');
   const [goldRules, setGoldRules] = useState<GoldAutoRules>(() => loadGoldRules());
   const goldRulesRef = useRef(goldRules);
   goldRulesRef.current = goldRules;
@@ -377,6 +380,13 @@ export default function App() {
   const [xauData, setXauData] = useState<XauUsdResponse | null>(null);
   const xauRef = useRef<XauUsdResponse | null>(null);
   xauRef.current = xauData;
+
+  // MetaTrader 5 (MT5) Bridge state (authoritative settings/queue live on server)
+  const [mt5Status, setMt5Status] = useState<Mt5StatusResponse | null>(null);
+  const mt5StatusRef = useRef<Mt5StatusResponse | null>(null);
+  mt5StatusRef.current = mt5Status;
+  const [mt5Loading, setMt5Loading] = useState(false);
+  const [mt5Error, setMt5Error] = useState<string | null>(null);
 
   // Firebase Auth & Per-User Cloud Sync State
   const [user, setUser] = useState<User | null>(null);
@@ -1225,7 +1235,44 @@ export default function App() {
           });
         }
 
-        // 3. Quota-safe discrete Firestore persistence
+        // 3. MT5 Bridge Auto-Punch Mirroring (runs only when explicitly armed)
+        const mt5Snap = mt5StatusRef.current;
+        const canMt5Mirror = Boolean(
+          mt5Snap?.settings.autoPunch && !mt5Snap.settings.killSwitchActive,
+        );
+        const mt5Headers = async () => {
+          const activeUser = userRef.current;
+          if (!activeUser) return null;
+          const idToken = await activeUser.getIdToken();
+          return {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          };
+        };
+        const fireMt5Mirror = (cmd: Mt5CreateOrderInput) => {
+          void (async () => {
+            try {
+              const headers = await mt5Headers();
+              if (!headers) return;
+              const resp = await fetch('/api/mt5/orders', {
+                method: 'POST',
+                headers,
+                body: JSON.stringify(cmd),
+              });
+              const body = (await resp.json().catch(() => null)) as {
+                status?: Mt5StatusResponse;
+              } | null;
+              if (body?.status) {
+                mt5StatusRef.current = body.status;
+                setMt5Status(body.status);
+              }
+            } catch {
+              // Keep paper engine running cleanly if MT5 bridge is transiently unreachable
+            }
+          })();
+        };
+
+        // 4. Quota-safe discrete Firestore persistence
         const prevOpenById = new Map(ap.openPositions.map((p) => [p.id, p]));
         const nextOpenById = new Map(nextOpen.map((p) => [p.id, p]));
         const handledTradeIds = new Set<string>();
@@ -1233,10 +1280,47 @@ export default function App() {
         for (const pos of nextOpen) {
           if (isXauUsdPosition(pos) && !prevOpenById.has(pos.id)) {
             void createPositionDoc(currentUid, pos).catch(() => setSyncState('error'));
+            if (canMt5Mirror) {
+              const lots = Math.max(0.01, Math.round((pos.quantity / 100) * 100) / 100);
+              fireMt5Mirror({
+                action: pos.side,
+                symbol: 'XAUUSD',
+                lots,
+                entryPrice: pos.entryPrice,
+                stopLoss: pos.stopLoss,
+                target: pos.target2,
+                spreadUsd: payload.spot?.spread,
+                positionRef: pos.id,
+                comment: `PG_AP_${pos.side}`,
+                idempotencyKey: `xau-entry-${pos.id}`,
+                source: 'autopilot',
+              });
+            }
           } else if (isXauUsdPosition(pos)) {
             const prevPos = prevOpenById.get(pos.id);
             if (prevPos && !prevPos.t1Hit && pos.t1Hit) {
               void markPositionT1HitDoc(currentUid, pos).catch(() => setSyncState('error'));
+              if (canMt5Mirror && mt5Snap?.settings.syncExits) {
+                fireMt5Mirror({
+                  action: 'PARTIAL_CLOSE',
+                  symbol: 'XAUUSD',
+                  closeFraction: 0.5,
+                  positionRef: pos.id,
+                  comment: 'PG_AP_T1',
+                  idempotencyKey: `xau-t1-${pos.id}`,
+                  source: 'autopilot',
+                });
+                fireMt5Mirror({
+                  action: 'MODIFY_SL',
+                  symbol: 'XAUUSD',
+                  stopLoss: pos.stopLoss,
+                  target: pos.target2,
+                  positionRef: pos.id,
+                  comment: 'PG_AP_BE',
+                  idempotencyKey: `xau-be-${pos.id}`,
+                  source: 'autopilot',
+                });
+              }
             }
           }
         }
@@ -1255,6 +1339,16 @@ export default function App() {
               void closePositionAndLogTrade(currentUid, prevPos.id, matchedTrade).catch(() =>
                 setSyncState('error'),
               );
+              if (canMt5Mirror && mt5Snap?.settings.syncExits) {
+                fireMt5Mirror({
+                  action: 'CLOSE',
+                  symbol: 'XAUUSD',
+                  positionRef: prevPos.id,
+                  comment: `PG_${matchedTrade.exitReason}`,
+                  idempotencyKey: `xau-exit-${matchedTrade.id}`,
+                  source: 'autopilot',
+                });
+              }
             }
           }
         }
@@ -1300,6 +1394,148 @@ export default function App() {
     }, pollMs);
     return () => window.clearInterval(id);
   }, [authReady, user, isLive, navSection, xauVenue, runXauTick]);
+
+  // MT5 Bridge polling & Firebase-authenticated command helpers
+  const refreshMt5Status = useCallback(async () => {
+    const activeUser = userRef.current;
+    if (!activeUser) {
+      setMt5Status(null);
+      return;
+    }
+    setMt5Loading(true);
+    try {
+      const idToken = await activeUser.getIdToken();
+      const resp = await fetch('/api/mt5/status', {
+        headers: { Authorization: `Bearer ${idToken}` },
+      });
+      if (!resp.ok) {
+        const body = (await resp.json().catch(() => ({}))) as { error?: string };
+        setMt5Error(body.error ?? `MT5 status HTTP ${resp.status}`);
+        return;
+      }
+      const payload = (await resp.json()) as Mt5StatusResponse;
+      mt5StatusRef.current = payload;
+      setMt5Status(payload);
+      setMt5Error(null);
+    } catch {
+      setMt5Error('Unable to reach MT5 bridge service.');
+    } finally {
+      setMt5Loading(false);
+    }
+  }, []);
+
+  const handleUpdateMt5Settings = useCallback(async (patch: Partial<Mt5Settings>) => {
+    const activeUser = userRef.current;
+    if (!activeUser) throw new Error('Sign in required.');
+    const idToken = await activeUser.getIdToken();
+    const resp = await fetch('/api/mt5/settings', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify(patch),
+    });
+    const data = (await resp.json().catch(() => ({}))) as Mt5StatusResponse & { error?: string };
+    if (!resp.ok) {
+      const msg = data.error ?? `Unable to update MT5 settings (${resp.status}).`;
+      setMt5Error(msg);
+      throw new Error(msg);
+    }
+    mt5StatusRef.current = data;
+    setMt5Status(data);
+    setMt5Error(null);
+  }, []);
+
+  const handlePunchMt5Order = useCallback(
+    async (input: Mt5CreateOrderInput): Promise<{ ok: boolean; error?: string }> => {
+      const activeUser = userRef.current;
+      if (!activeUser) return { ok: false, error: 'Sign in required.' };
+      try {
+        const idToken = await activeUser.getIdToken();
+        const resp = await fetch('/api/mt5/orders', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify(input),
+        });
+        const data = (await resp.json().catch(() => ({}))) as {
+          error?: string;
+          status?: Mt5StatusResponse;
+        };
+        if (data.status) {
+          mt5StatusRef.current = data.status;
+          setMt5Status(data.status);
+        }
+        if (!resp.ok) {
+          return { ok: false, error: data.error ?? `Order rejected (${resp.status}).` };
+        }
+        setMt5Error(null);
+        return { ok: true };
+      } catch {
+        return { ok: false, error: 'Network error reaching MT5 bridge.' };
+      }
+    },
+    [],
+  );
+
+  const handleCancelMt5Order = useCallback(async (orderId: string) => {
+    const activeUser = userRef.current;
+    if (!activeUser) return;
+    try {
+      const idToken = await activeUser.getIdToken();
+      const resp = await fetch(`/api/mt5/orders/${encodeURIComponent(orderId)}/cancel`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${idToken}` },
+      });
+      const data = (await resp.json().catch(() => ({}))) as { status?: Mt5StatusResponse };
+      if (data.status) {
+        mt5StatusRef.current = data.status;
+        setMt5Status(data.status);
+      }
+    } catch {
+      setMt5Error('Unable to cancel MT5 order.');
+    }
+  }, []);
+
+  const handleKillSwitchMt5 = useCallback(async (active: boolean, closeAll: boolean) => {
+    const activeUser = userRef.current;
+    if (!activeUser) return;
+    try {
+      const idToken = await activeUser.getIdToken();
+      const resp = await fetch('/api/mt5/kill-switch', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({ active, closeAll }),
+      });
+      const data = (await resp.json().catch(() => ({}))) as { status?: Mt5StatusResponse };
+      if (data.status) {
+        mt5StatusRef.current = data.status;
+        setMt5Status(data.status);
+      }
+      setMt5Error(null);
+    } catch {
+      setMt5Error('Unable to trigger MT5 Kill Switch.');
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!authReady || !user) {
+      setMt5Status(null);
+      return;
+    }
+    void refreshMt5Status();
+    const pollMs = navSection === 'autopilot' ? 4_000 : 15_000;
+    const id = window.setInterval(() => {
+      void refreshMt5Status();
+    }, pollMs);
+    return () => window.clearInterval(id);
+  }, [authReady, user, navSection, refreshMt5Status]);
 
   // Fetch real per-timeframe intraday OHLCV candles when symbol or timeframe changes
   useEffect(() => {
@@ -2476,6 +2712,14 @@ export default function App() {
               onUpdateXauRules={handleUpdateXauRules}
               onExecuteXauPlan={handleExecuteXauPlan}
               onResetXauPaper={handleResetXauPaper}
+              mt5Status={mt5Status}
+              mt5Loading={mt5Loading}
+              mt5Error={mt5Error}
+              onRefreshMt5={() => void refreshMt5Status()}
+              onUpdateMt5Settings={handleUpdateMt5Settings}
+              onPunchMt5={handlePunchMt5Order}
+              onCancelMt5Order={handleCancelMt5Order}
+              onKillSwitchMt5={handleKillSwitchMt5}
             />
           ))}
 

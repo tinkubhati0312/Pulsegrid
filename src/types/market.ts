@@ -627,3 +627,130 @@ export interface GoldNewsResponse {
   news: GoldNewsItem[];
   newsSentimentScore: number; // -100 to +100
 }
+
+// ---------- MetaTrader 5 (MT5) Auto-Trade Bridge Types ----------
+
+export type Mt5ExecutionMode = 'dry_run' | 'ea_bridge' | 'metaapi';
+
+export type Mt5OrderAction =
+  | 'BUY'
+  | 'SELL'
+  | 'CLOSE'
+  | 'CLOSE_ALL'
+  | 'PARTIAL_CLOSE'
+  | 'MODIFY_SL';
+
+export type Mt5OrderStatus =
+  | 'QUEUED'
+  | 'SENT'
+  | 'FILLED'
+  | 'REJECTED'
+  | 'CANCELLED'
+  | 'DRY_RUN';
+
+export interface Mt5Settings {
+  executionMode: Mt5ExecutionMode;
+  autoPunch: boolean;
+  syncExits: boolean;
+  symbolMap: Record<string, string>;
+  maxLots: number;
+  defaultLots: number;
+  maxOrdersPerDay: number;
+  slippagePoints: number;
+  magicNumber: number;
+  maxSpreadUsd: number;
+  killSwitchActive: boolean;
+}
+
+export interface Mt5CreateOrderInput {
+  action: Mt5OrderAction;
+  symbol: string;
+  lots?: number;
+  entryPrice?: number;
+  stopLoss?: number;
+  target?: number;
+  spreadUsd?: number;
+  positionRef?: string;
+  ticket?: number;
+  closeFraction?: number;
+  comment?: string;
+  idempotencyKey?: string;
+  source?: 'manual' | 'autopilot' | 'kill_switch';
+}
+
+export interface Mt5OrderCommand {
+  id: string;
+  idempotencyKey: string;
+  action: Mt5OrderAction;
+  symbol: string;
+  brokerSymbol: string;
+  lots: number;
+  entryPrice: number;
+  stopLoss: number;
+  target: number;
+  slippagePoints: number;
+  magicNumber: number;
+  positionRef?: string;
+  ticket?: number;
+  closeFraction?: number;
+  comment: string;
+  source: 'manual' | 'autopilot' | 'kill_switch';
+  mode: Mt5ExecutionMode;
+  status: Mt5OrderStatus;
+  createdAt: number;
+  updatedAt: number;
+  sentAt?: number;
+  filledAt?: number;
+  fillPrice?: number;
+  brokerTicket?: number;
+  retcode?: number;
+  error?: string;
+  requestedBy: string;
+}
+
+export interface Mt5PositionSnapshot {
+  ticket: number;
+  symbol: string;
+  side: 'BUY' | 'SELL';
+  lots: number;
+  openPrice: number;
+  currentPrice: number;
+  stopLoss: number;
+  takeProfit: number;
+  profit: number;
+  swap: number;
+  magic: number;
+  comment: string;
+  openTime: number;
+}
+
+export interface Mt5AccountSnapshot {
+  broker: string;
+  server: string;
+  currency: string;
+  balance: number;
+  equity: number;
+  margin: number;
+  freeMargin: number;
+  marginLevel: number;
+  leverage: number;
+  tradeAllowed: boolean;
+  terminalConnected: boolean;
+  updatedAt: number;
+}
+
+export interface Mt5StatusResponse {
+  eaSecretConfigured: boolean;
+  metaApiConfigured: boolean;
+  connected: boolean;
+  lastHeartbeatAt: number | null;
+  heartbeatAgeSec: number | null;
+  settings: Mt5Settings;
+  ordersToday: number;
+  queuedCount: number;
+  account: Mt5AccountSnapshot | null;
+  positions: Mt5PositionSnapshot[];
+  orders: Mt5OrderCommand[];
+  serverTime: number;
+}
+
