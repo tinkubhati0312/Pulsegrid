@@ -284,3 +284,82 @@ test('evaluateGoldAutoPilot triggers live breakdown when Yahoo dayLow already ma
   assert.equal(breakdown.qualified, true);
 });
 
+test('processGoldPaperTick cuts 50% quantity on 1-lot MGC TP1, keeps 5 oz to T2/BE, and splits T1+T2 spikes', () => {
+  const desk = makeDesk({ price: 3565.5, dayLow: 3566.5, score: -30 });
+  const evalRes = evaluateGoldAutoPilot(
+    desk,
+    EMPTY_NEWS,
+    { ...DEFAULT_GOLD_AUTO_RULES, capital: 100_000, riskPerTradePct: 1.0, contract: 'MGC' },
+    1_700_000_000_000,
+  );
+  const breakdown = evalRes.plans.find((p) => p.kind === 'BREAKDOWN')!;
+  const singleLotMgc = {
+    ...createGoldPositionFromPlan(breakdown, 'bearish', 1_700_000_000_000),
+    lots: 1,
+    quantity: 10,
+    initialQuantity: 10,
+    marginRequired: 1600,
+  };
+
+  // 1) Hit T1 on 1-lot MGC (10 oz) -> books 5 oz at T1, keeps 5 oz open with SL @ BE, halves margin
+  const t1Res = processGoldPaperTick(
+    [singleLotMgc],
+    singleLotMgc.target1 - 0.5,
+    () => false,
+    DEFAULT_GOLD_AUTO_RULES,
+    1_700_000_060_000,
+  );
+  assert.equal(t1Res.closedTrades.length, 1);
+  assert.equal(t1Res.closedTrades[0].exitReason, 'T1_HIT');
+  assert.equal(t1Res.closedTrades[0].quantity, 5);
+  assert.equal(t1Res.openPositions.length, 1);
+  assert.equal(t1Res.openPositions[0].t1Hit, true);
+  assert.equal(t1Res.openPositions[0].quantity, 5);
+  assert.equal(t1Res.openPositions[0].stopLoss, singleLotMgc.entryPrice);
+  assert.equal(t1Res.openPositions[0].marginRequired, 800);
+  assert.equal(t1Res.openPositions[0].realizedPnL, t1Res.closedTrades[0].pnl);
+
+  // 2) Reverse to BE SL -> remaining 5 oz closes at $0 -> total realized equals T1 booked profit
+  const beRes = processGoldPaperTick(
+    t1Res.openPositions,
+    singleLotMgc.entryPrice + 0.5,
+    () => false,
+    DEFAULT_GOLD_AUTO_RULES,
+    1_700_000_120_000,
+  );
+  assert.equal(beRes.openPositions.length, 0);
+  assert.equal(beRes.closedTrades[0].exitReason, 'SL_HIT');
+  assert.equal(beRes.closedTrades[0].quantity, 5);
+  assert.equal(beRes.closedTrades[0].pnl, 0);
+
+  // 3) Run remaining 5 oz to T2 -> closes remaining 5 oz at target2
+  const t2Res = processGoldPaperTick(
+    t1Res.openPositions,
+    singleLotMgc.target2 - 0.5,
+    () => false,
+    DEFAULT_GOLD_AUTO_RULES,
+    1_700_000_120_000,
+  );
+  assert.equal(t2Res.openPositions.length, 0);
+  assert.equal(t2Res.closedTrades[0].exitReason, 'T2_HIT');
+  assert.equal(t2Res.closedTrades[0].quantity, 5);
+
+  // 4) Single-tick jump straight past T2 without prior T1 -> splits 5 oz @ T1 + 5 oz @ T2
+  const spikeRes = processGoldPaperTick(
+    [singleLotMgc],
+    singleLotMgc.target2 - 1,
+    () => false,
+    DEFAULT_GOLD_AUTO_RULES,
+    1_700_000_060_000,
+  );
+  assert.equal(spikeRes.openPositions.length, 0);
+  assert.equal(spikeRes.closedTrades.length, 2);
+  assert.equal(spikeRes.closedTrades[0].exitReason, 'T1_HIT');
+  assert.equal(spikeRes.closedTrades[0].quantity, 5);
+  assert.equal(spikeRes.closedTrades[0].exitPrice, singleLotMgc.target1);
+  assert.equal(spikeRes.closedTrades[1].exitReason, 'T2_HIT');
+  assert.equal(spikeRes.closedTrades[1].quantity, 5);
+  assert.equal(spikeRes.closedTrades[1].exitPrice, singleLotMgc.target2);
+});
+
+

@@ -10,6 +10,8 @@ interface XauUsdDomPanelProps {
   isDark?: boolean;
   compact?: boolean;
   loading?: boolean;
+  instrumentLabel?: string;
+  unitLabel?: string;
 }
 
 const DOM_VENUES: { id: GoldVenueCode; label: string }[] = [
@@ -26,6 +28,8 @@ export function XauUsdDomPanel({
   isDark = true,
   compact = false,
   loading = false,
+  instrumentLabel = 'XAU/USD',
+  unitLabel = 'oz',
 }: XauUsdDomPanelProps) {
   const stats = useMemo(() => computeDomWallStats(orderBook), [orderBook]);
 
@@ -55,7 +59,7 @@ export function XauUsdDomPanel({
 
   return (
     <section
-      aria-label="Live XAUUSD order book depth of market"
+      aria-label={`Live ${instrumentLabel} order book depth of market`}
       className="rounded-lg border border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-[#0F1725] p-4 flex flex-col gap-3 h-full shadow-2xs"
     >
       {/* Header */}
@@ -63,7 +67,7 @@ export function XauUsdDomPanel({
         <div className="min-w-0">
           <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
             <Layers className="w-3.5 h-3.5 text-amber-500 shrink-0" aria-hidden="true" />
-            <span>{depthCount}-Layer XAU/USD DOM</span>
+            <span>{depthCount}-Layer {instrumentLabel} DOM</span>
           </h3>
           <p className="text-[11px] text-slate-400 truncate">
             {orderBook
@@ -108,8 +112,8 @@ export function XauUsdDomPanel({
       {!hasRows ? (
         <div className="flex-1 min-h-[220px] flex items-center justify-center text-xs text-slate-400">
           {loading
-            ? 'Loading live XAU/USD order book...'
-            : 'Order book temporarily unavailable — try switching venue.'}
+            ? `Loading live ${instrumentLabel} order book...`
+            : 'Order book temporarily unavailable — try refreshing.'}
         </div>
       ) : (
         <>
@@ -117,10 +121,10 @@ export function XauUsdDomPanel({
           <div>
             <div className="flex items-center justify-between text-[11px] font-mono-num mb-1">
               <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
-                Bids {stats.buyPressurePct.toFixed(1)}% ({stats.totalBidOz.toFixed(2)} oz)
+                Bids {stats.buyPressurePct.toFixed(1)}% ({stats.totalBidOz.toFixed(2)} {unitLabel})
               </span>
               <span className="text-rose-600 dark:text-rose-400 font-semibold">
-                Asks {(100 - stats.buyPressurePct).toFixed(1)}% ({stats.totalAskOz.toFixed(2)} oz)
+                Asks {(100 - stats.buyPressurePct).toFixed(1)}% ({stats.totalAskOz.toFixed(2)} {unitLabel})
               </span>
             </div>
             <svg
@@ -139,7 +143,7 @@ export function XauUsdDomPanel({
             {/* Bids */}
             <div>
               <div className="flex justify-between text-[10px] uppercase text-slate-400 pb-1 border-b border-slate-200 dark:border-slate-800">
-                <span>{showOrdCol ? 'Ord · Oz' : 'Qty (oz)'}</span>
+                <span>{showOrdCol ? `Ord · ${unitLabel}` : `Qty (${unitLabel})`}</span>
                 <span>Bid</span>
               </div>
               <div className="divide-y divide-slate-100 dark:divide-slate-800/60">
@@ -194,7 +198,7 @@ export function XauUsdDomPanel({
             <div>
               <div className="flex justify-between text-[10px] uppercase text-slate-400 pb-1 border-b border-slate-200 dark:border-slate-800">
                 <span>Ask</span>
-                <span>{showOrdCol ? 'Oz · Ord' : 'Qty (oz)'}</span>
+                <span>{showOrdCol ? `${unitLabel} · Ord` : `Qty (${unitLabel})`}</span>
               </div>
               <div className="divide-y divide-slate-100 dark:divide-slate-800/60">
                 {orderBook!.asks.map((a) => {
@@ -254,7 +258,7 @@ export function XauUsdDomPanel({
                 </div>
                 <div className="font-semibold text-emerald-600 dark:text-emerald-400 truncate">
                   {stats.strongestBidWall
-                    ? `$${stats.strongestBidWall.price.toFixed(2)} (${stats.strongestBidWall.qtyOz.toFixed(1)} oz)`
+                    ? `$${stats.strongestBidWall.price.toFixed(2)} (${stats.strongestBidWall.qtyOz.toFixed(2)} ${unitLabel})`
                     : '—'}
                 </div>
                 <div className="text-[10px] text-slate-400">
@@ -268,7 +272,7 @@ export function XauUsdDomPanel({
                 </div>
                 <div className="font-semibold text-rose-600 dark:text-rose-400 truncate">
                   {stats.strongestAskWall
-                    ? `$${stats.strongestAskWall.price.toFixed(2)} (${stats.strongestAskWall.qtyOz.toFixed(1)} oz)`
+                    ? `$${stats.strongestAskWall.price.toFixed(2)} (${stats.strongestAskWall.qtyOz.toFixed(2)} ${unitLabel})`
                     : '—'}
                 </div>
                 <div className="text-[10px] text-slate-400">

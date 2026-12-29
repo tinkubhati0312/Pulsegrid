@@ -898,6 +898,16 @@ export function PnLAccountView({
                   <tbody className="divide-y divide-blue-100 dark:divide-slate-800/70">
                     {report.filteredOpenPositions.map((pos) => {
                       const badge = getOrderBadge(pos.side, pos.instrumentType);
+                      const qtyLabel =
+                        pos.symbol === 'XAUUSD'
+                          ? `${(pos.quantity / 100).toFixed(2)}L (${pos.quantity} oz)`
+                          : pos.symbol === 'BTC-SPOT' || pos.symbol === 'BTC-FUT'
+                            ? `${pos.quantity.toFixed(4)} BTC`
+                            : pos.symbol === 'ETH-SPOT' || pos.symbol === 'ETH-FUT'
+                              ? `${pos.quantity.toFixed(3)} ETH`
+                              : (pos.lotSize ?? 1) > 1
+                                ? `${Math.round((pos.quantity / (pos.lotSize ?? 1)) * 100) / 100}L (${pos.quantity})`
+                                : `${pos.lots ?? 1}L (${pos.quantity})`;
                       return (
                         <tr key={pos.id} className="hover:bg-blue-50/60 dark:hover:bg-slate-800/30">
                           <td className="py-1.5 pr-3 font-semibold text-slate-900 dark:text-white whitespace-nowrap">
@@ -913,7 +923,7 @@ export function PnLAccountView({
                             {badge.label}
                           </td>
                           <td className="py-1.5 pr-3 font-mono-num text-slate-600 dark:text-slate-300 whitespace-nowrap">
-                            {pos.lots ?? 1}L ({pos.quantity})
+                            {qtyLabel}
                           </td>
                           <td className="py-1.5 pr-3 font-mono-num text-slate-600 dark:text-slate-300 whitespace-nowrap">
                             {formatPrice(pos.entryPrice, market)} → {formatPrice(pos.currentPrice, market)}
@@ -925,7 +935,12 @@ export function PnLAccountView({
                                 : 'text-rose-600 dark:text-rose-400'
                             }`}
                           >
-                            {formatSignedMoney(pos.unrealizedPnL, market)}
+                            <div>{formatSignedMoney(pos.unrealizedPnL, market)}</div>
+                            {pos.t1Hit && pos.realizedPnL !== 0 && (
+                              <div className="text-[10px] font-medium text-emerald-600/80 dark:text-emerald-400/80">
+                                T1 {formatSignedMoney(pos.realizedPnL, market)} booked · SL @ Cost
+                              </div>
+                            )}
                           </td>
                           <td className="py-1.5 text-right whitespace-nowrap">
                             <button
@@ -1001,7 +1016,15 @@ export function PnLAccountView({
                           {badge.label}
                         </td>
                         <td className="py-2.5 px-3 text-right font-mono-num text-slate-700 dark:text-slate-300 whitespace-nowrap">
-                          {t.lots ?? 1}L <span className="text-slate-400">({t.quantity})</span>
+                          {t.symbol === 'BTC-SPOT' || t.symbol === 'BTC-FUT'
+                            ? `${t.quantity.toFixed(4)} BTC`
+                            : t.symbol === 'ETH-SPOT' || t.symbol === 'ETH-FUT'
+                              ? `${t.quantity.toFixed(3)} ETH`
+                              : (
+                                  <>
+                                    {t.lots ?? 1}L <span className="text-slate-400">({t.quantity})</span>
+                                  </>
+                                )}
                         </td>
                         <td className="py-2.5 px-3 text-right font-mono-num text-slate-700 dark:text-slate-300 whitespace-nowrap">
                           {formatPrice(t.entryPrice, market)} → {formatPrice(t.exitPrice, market)}

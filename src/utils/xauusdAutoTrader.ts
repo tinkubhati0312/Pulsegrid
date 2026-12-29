@@ -728,9 +728,15 @@ export function processXauUsdPaperTick(
     }
 
     const isBuy = pos.side === 'BUY';
-    const label = pos.contractLabel || 'XAUUSD 0.10 Lot';
+    const baseLotDisp = (pos.quantity / 100).toFixed(2);
+    const label = pos.contractLabel || `XAUUSD ${baseLotDisp} Lot (${pos.quantity} oz)`;
     const lotSize = Math.max(1, pos.lotSize ?? 10);
     const currentLots = Math.max(1, Math.round(pos.quantity / lotSize));
+
+    const formatXauLabel = (qtyOz: number): string => {
+      const q = round2(qtyOz);
+      return `XAUUSD ${(q / 100).toFixed(2)} Lot (${q} oz)`;
+    };
 
     const buildClosed = (
       exitPrice: number,
@@ -739,9 +745,11 @@ export function processXauUsdPaperTick(
       exitReason: ExitReason,
       note: string,
       suffix: string,
+      overrideLabel?: string,
     ): ClosedPaperTrade => {
+      const cleanQty = round2(qty);
       const pnl = computeUnrealizedPnL(
-        { side: pos.side, entryPrice: pos.entryPrice, quantity: qty },
+        { side: pos.side, entryPrice: pos.entryPrice, quantity: cleanQty },
         exitPrice,
       );
       const pnlPct = round2(
@@ -755,7 +763,7 @@ export function processXauUsdPaperTick(
         market: 'US',
         sector: 'Spot Gold FX',
         side: pos.side,
-        quantity: qty,
+        quantity: cleanQty,
         entryPrice: pos.entryPrice,
         exitPrice,
         pnl,
@@ -766,9 +774,9 @@ export function processXauUsdPaperTick(
         closedAt: nowMs,
         note,
         instrumentType: 'FUT',
-        contractLabel: label,
+        contractLabel: overrideLabel ?? formatXauLabel(cleanQty),
         lotSize,
-        lots: lotsCount,
+        lots: Math.max(1, lotsCount),
         expiry: '',
         strike: 0,
       };
@@ -783,8 +791,9 @@ export function processXauUsdPaperTick(
         pos.quantity,
         currentLots,
         'SL_HIT',
-        pos.t1Hit ? 'Trailing BE stop hit after T1' : 'XAUUSD Stop Loss hit',
+        pos.t1Hit ? 'Cost SL hit after T1' : 'XAUUSD Stop Loss hit',
         'sl',
+        label,
       );
       newlyClosed.push(trade);
       events.push({
@@ -796,24 +805,60 @@ export function processXauUsdPaperTick(
       continue;
     }
 
-    // 2. Target 2 full close
+    // Helper for 50% TP1 partial cut (works for 0.01L/0.10L/1.00L single or multi-unit positions)
+    const bookQty = pos.quantity >= 0.02 ? round2(pos.quantity * 0.5) : 0;
+    const remainQty = round2(pos.quantity - bookQty);
+
+    // 2. Target 2 reached: if T1 was not yet booked, book 50% at T1 and 50% at T2
     const t2Hit = isBuy ? price >= pos.target2 : price <= pos.target2;
     if (t2Hit) {
-      const exitPrice = round2(pos.target2);
+      const exitPrice2 = round2(pos.target2);
+      if (!pos.t1Hit && bookQty > 0 && remainQty > 0) {
+        const exitPrice1 = round2(pos.target1);
+        const bookLots = Math.max(1, Math.round(bookQty / lotSize));
+        const remLots = Math.max(1, Math.round(remainQty / lotSize));
+        const t1Trade = buildClosed(
+          exitPrice1,
+          bookQty,
+          bookLots,
+          'T1_HIT',
+          `Booked 50% (${bookQty} oz) at T1 · SL at Cost`,
+          't1',
+        );
+        const t2Trade = buildClosed(
+          exitPrice2,
+          remainQty,
+          remLots,
+          'T2_HIT',
+          `XAUUSD Target 2 reached on remaining ${remainQty} oz`,
+          't2',
+        );
+        newlyClosed.push(t1Trade, t2Trade);
+        const combinedPnl = round2(t1Trade.pnl + t2Trade.pnl);
+        events.push({
+          symbol: 'XAUUSD',
+          market: 'US',
+          reason: 'T2_HIT',
+          message: `XAUUSD Auto Exit (T1+T2) ${pos.side} ${label} · T1 $${exitPrice1.toFixed(2)} + T2 $${exitPrice2.toFixed(2)} (+$${combinedPnl.toFixed(2)})`,
+        });
+        continue;
+      }
+
       const trade = buildClosed(
-        exitPrice,
+        exitPrice2,
         pos.quantity,
         currentLots,
         'T2_HIT',
         'XAUUSD Target 2 reached',
         't2',
+        label,
       );
       newlyClosed.push(trade);
       events.push({
         symbol: 'XAUUSD',
         market: 'US',
         reason: 'T2_HIT',
-        message: `XAUUSD Auto Exit (T2) ${pos.side} ${label} @ $${exitPrice.toFixed(2)} (+$${trade.pnl.toFixed(2)})`,
+        message: `XAUUSD Auto Exit (T2) ${pos.side} ${label} @ $${exitPrice2.toFixed(2)} (+$${trade.pnl.toFixed(2)})`,
       });
       continue;
     }
@@ -832,6 +877,7 @@ export function processXauUsdPaperTick(
         'BIAS_REVERSAL',
         'Both DXY & US10Y reversed against XAUUSD',
         'flip',
+        label,
       );
       newlyClosed.push(trade);
       events.push({
@@ -852,6 +898,7 @@ export function processXauUsdPaperTick(
         'BIAS_REVERSAL',
         'Order-book imbalance flipped strongly against trade',
         'domflip',
+        label,
       );
       newlyClosed.push(trade);
       events.push({
@@ -863,13 +910,11 @@ export function processXauUsdPaperTick(
       continue;
     }
 
-    // 5. Target 1 partial close (when >= 2 lots) + trail SL to breakeven
+    // 5. Target 1: cut 50% quantity, keep rest open to T2, move SL to entry cost
     const t1Hit = !pos.t1Hit && (isBuy ? price >= pos.target1 : price <= pos.target1);
     if (t1Hit) {
       const exitPrice = round2(pos.target1);
-      const bookLots = currentLots >= 2 ? Math.floor(currentLots / 2) : 0;
-      const bookQty = bookLots * lotSize;
-      const remainQty = pos.quantity - bookQty;
+      const bookLots = Math.max(1, Math.round(bookQty / lotSize));
       const remainLots = Math.max(1, Math.round(remainQty / lotSize));
       let partialPnl = 0;
 
@@ -879,17 +924,21 @@ export function processXauUsdPaperTick(
           bookQty,
           bookLots,
           'T1_HIT',
-          `Booked ${bookLots} unit(s) at T1 · SL trailed to BE`,
+          `Booked 50% (${bookQty} oz) at T1 · SL at Cost`,
           't1',
         );
         partialPnl = trade.pnl;
         newlyClosed.push(trade);
       }
 
+      const ratio = pos.quantity > 0 ? remainQty / pos.quantity : 0.5;
       nextOpen.push({
         ...pos,
         quantity: remainQty,
         lots: remainLots,
+        contractLabel: formatXauLabel(remainQty),
+        marginRequired:
+          pos.marginRequired !== undefined ? round2(pos.marginRequired * ratio) : undefined,
         currentPrice: price,
         stopLoss: pos.entryPrice,
         t1Hit: true,
@@ -905,8 +954,8 @@ export function processXauUsdPaperTick(
         reason: 'T1_HIT',
         message:
           bookQty > 0
-            ? `XAUUSD T1 Hit ${label} @ $${exitPrice.toFixed(2)} · Booked ${bookLots}, SL → BE`
-            : `XAUUSD T1 Hit ${label} @ $${exitPrice.toFixed(2)} · SL trailed to BE`,
+            ? `XAUUSD T1 Hit ${formatXauLabel(bookQty)} @ $${exitPrice.toFixed(2)} (+$${partialPnl.toFixed(2)}) · SL at Cost`
+            : `XAUUSD T1 Hit ${label} @ $${exitPrice.toFixed(2)} · SL at Cost`,
       });
       continue;
     }

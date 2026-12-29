@@ -757,4 +757,63 @@ test('T1 hit respects F&O lot boundaries for single-lot vs multi-lot positions',
   assert.equal(twoRes.openPositions[0].lots, 1);
   assert.equal(twoRes.openPositions[0].stopLoss, 805);
   assert.equal(twoRes.openPositions[0].t1Hit, true);
+
+  // Single-tick spike past T2 without prior T1 splits 50% at T1 and 50% at T2 on 2-lot NSE F&O
+  const fnoSpikeRes = processPaperPositionsTick(
+    [twoLotPos],
+    [makeStock({ symbol: 'SBIN', price: 826 })], // 826 + 5 = 831 >= T2 (830)
+    2000,
+  );
+  assert.equal(fnoSpikeRes.openPositions.length, 0);
+  assert.equal(fnoSpikeRes.closedTrades.length, 2);
+  assert.equal(fnoSpikeRes.closedTrades[0].exitReason, 'T1_HIT');
+  assert.equal(fnoSpikeRes.closedTrades[0].quantity, 250);
+  assert.equal(fnoSpikeRes.closedTrades[0].exitPrice, 820);
+  assert.equal(fnoSpikeRes.closedTrades[1].exitReason, 'T2_HIT');
+  assert.equal(fnoSpikeRes.closedTrades[1].quantity, 250);
+  assert.equal(fnoSpikeRes.closedTrades[1].exitPrice, 830);
+
+  // US equity 10-qty position: T1 halves margin and T1+T2 spike splits 5 + 5
+  const usPos = createPaperPositionFromCandidate(
+    {
+      ...baseCand,
+      symbol: 'NVDA',
+      market: 'US',
+      instrumentType: 'FUT',
+      contractLabel: 'NVDA',
+      entryBasis: 0,
+      entryPrice: 100,
+      stopLoss: 95,
+      target1: 110,
+      target2: 120,
+      lotSize: 1,
+      lots: 10,
+      quantity: 10,
+      capitalRequired: 1000,
+    },
+    'bullish',
+    1000,
+  );
+  const usT1 = processPaperPositionsTick(
+    [usPos],
+    [makeStock({ symbol: 'NVDA', market: 'US', price: 111 })],
+    2000,
+  );
+  assert.equal(usT1.closedTrades[0].quantity, 5);
+  assert.equal(usT1.openPositions[0].quantity, 5);
+  assert.equal(usT1.openPositions[0].stopLoss, 100);
+  assert.equal(usT1.openPositions[0].marginRequired, 100);
+
+  const usSpike = processPaperPositionsTick(
+    [usPos],
+    [makeStock({ symbol: 'NVDA', market: 'US', price: 122 })],
+    2000,
+  );
+  assert.equal(usSpike.openPositions.length, 0);
+  assert.equal(usSpike.closedTrades.length, 2);
+  assert.equal(usSpike.closedTrades[0].exitReason, 'T1_HIT');
+  assert.equal(usSpike.closedTrades[0].quantity, 5);
+  assert.equal(usSpike.closedTrades[1].exitReason, 'T2_HIT');
+  assert.equal(usSpike.closedTrades[1].quantity, 5);
 });
+

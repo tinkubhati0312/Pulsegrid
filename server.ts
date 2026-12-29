@@ -6,6 +6,11 @@ import { fileURLToPath } from 'url';
 import { INDEX_SEEDS, STOCK_SEEDS, type IndexSeed, type StockSeed } from './src/data/seedStocks.ts';
 import type {
   Candle,
+  CryptoAssetSymbol,
+  CryptoChartResponse,
+  CryptoDeskResponse,
+  CryptoInstrumentMode,
+  CryptoMarketTicker,
   GoldAssetQuote,
   GoldDeskResponse,
   GoldIntradayPoint,
@@ -53,6 +58,7 @@ import {
 } from './src/utils/depthAnalytics.ts';
 import {
   buildGoldOrderBook,
+  buildOrderBookWithMeta,
   computeGoldSentiment,
   computeNewsSentimentScore,
   normalizeMacroCalendar,
@@ -1546,6 +1552,441 @@ app.get('/api/market/xauusd/chart', async (req, res) => {
   } catch (err) {
     res.status(502).json({
       error: err instanceof Error ? err.message : 'Unable to load XAU/USD candlestick data.',
+    });
+  }
+});
+
+// ---------- Live BTC & ETH Spot + Perpetual Futures Endpoints ----------
+
+type CryptoKey = 'BTC-SPOT' | 'BTC-FUT' | 'ETH-SPOT' | 'ETH-FUT';
+
+interface CryptoInstMeta {
+  key: CryptoKey;
+  asset: CryptoAssetSymbol;
+  mode: CryptoInstrumentMode;
+  instId: string;
+  label: string;
+  pairLabel: string;
+  ctVal: number; // spot = 1 coin, BTC-USDT-SWAP = 0.01 BTC, ETH-USDT-SWAP = 0.1 ETH
+}
+
+const CRYPTO_META: Record<CryptoKey, CryptoInstMeta> = {
+  'BTC-SPOT': {
+    key: 'BTC-SPOT',
+    asset: 'BTC',
+    mode: 'SPOT',
+    instId: 'BTC-USDT',
+    label: 'BTC/USDT Spot',
+    pairLabel: 'BTC/USDT (Spot)',
+    ctVal: 1,
+  },
+  'BTC-FUT': {
+    key: 'BTC-FUT',
+    asset: 'BTC',
+    mode: 'FUT',
+    instId: 'BTC-USDT-SWAP',
+    label: 'BTC-PERP Futures',
+    pairLabel: 'BTC/USDT Perp (0.01 BTC/ct)',
+    ctVal: 0.01,
+  },
+  'ETH-SPOT': {
+    key: 'ETH-SPOT',
+    asset: 'ETH',
+    mode: 'SPOT',
+    instId: 'ETH-USDT',
+    label: 'ETH/USDT Spot',
+    pairLabel: 'ETH/USDT (Spot)',
+    ctVal: 1,
+  },
+  'ETH-FUT': {
+    key: 'ETH-FUT',
+    asset: 'ETH',
+    mode: 'FUT',
+    instId: 'ETH-USDT-SWAP',
+    label: 'ETH-PERP Futures',
+    pairLabel: 'ETH/USDT Perp (0.1 ETH/ct)',
+    ctVal: 0.1,
+  },
+};
+
+const CRYPTO_DESK_TTL_MS = 4_000;
+const CRYPTO_CANDLES_TTL_MS = 20_000;
+const CRYPTO_META_TTL_MS = 30_000;
+let cryptoDeskCache: { expiresAt: number; data: CryptoDeskResponse } | null = null;
+const cryptoChartCache = new Map<string, { expiresAt: number; candles: Candle[] }>();
+const cryptoBookCache = new Map<string, GoldOrderBook>();
+let cryptoFundOiCache: {
+  expiresAt: number;
+  btcFunding?: { fundingRatePct?: number; nextFundingTime?: number };
+  ethFunding?: { fundingRatePct?: number; nextFundingTime?: number };
+  oiMap: Map<string, number>;
+} | null = null;
+
+interface OkxCryptoTickerRow {
+  instId?: string;
+  last?: string;
+  bidPx?: string;
+  askPx?: string;
+  open24h?: string;
+  high24h?: string;
+  low24h?: string;
+  vol24h?: string;
+  volCcy24h?: string;
+  sodUtc0?: string;
+  ts?: string;
+}
+
+function buildCryptoTickerFromOkx(
+  meta: CryptoInstMeta,
+  row: OkxCryptoTickerRow | undefined,
+  extras?: { fundingRatePct?: number; nextFundingTime?: number; openInterestUsd?: number },
+): CryptoMarketTicker | null {
+  if (!row) return null;
+  const last = Number(row.last ?? 0);
+  const bidRaw = Number(row.bidPx ?? 0);
+  const askRaw = Number(row.askPx ?? 0);
+  const bid = Number.isFinite(bidRaw) && bidRaw > 0 ? bidRaw : last;
+  const ask = Number.isFinite(askRaw) && askRaw >= bid ? askRaw : bid;
+  const price = bid > 0 && ask >= bid ? round2((bid + ask) / 2) : round2(last);
+  if (!(price > 0)) return null;
+
+  const spread = round2(Math.max(0, ask - bid));
+  const spreadBps = price > 0 ? round2((spread / price) * 10_000) : 0;
+  const sod = Number(row.sodUtc0 ?? 0);
+  const open24hRaw = Number(row.open24h ?? 0);
+  const refOpen = sod > 0 ? sod : open24hRaw > 0 ? open24hRaw : price;
+  const high24hRaw = Number(row.high24h ?? price);
+  const low24hRaw = Number(row.low24h ?? price);
+  const change = round2(price - refOpen);
+  const changePct = refOpen > 0 ? round2((change / refOpen) * 100) : 0;
+  const volBase = Number(row.volCcy24h ?? 0);
+  const rawVol = Number(row.vol24h ?? 0);
+  const volume24h =
+    meta.mode === 'FUT'
+      ? Math.round((rawVol > 0 ? rawVol * meta.ctVal : volBase) * 100) / 100
+      : Math.round((rawVol > 0 ? rawVol : volBase) * 100) / 100;
+  const volume24hUsd = Math.round(volume24h * price);
+
+  return {
+    asset: meta.asset,
+    mode: meta.mode,
+    instId: meta.instId,
+    label: meta.label,
+    price,
+    bid: round2(bid),
+    ask: round2(ask),
+    spread,
+    spreadBps,
+    open24h: round2(open24hRaw > 0 ? open24hRaw : refOpen),
+    high24h: round2(Math.max(price, Number.isFinite(high24hRaw) && high24hRaw > 0 ? high24hRaw : price)),
+    low24h: round2(Math.min(price, Number.isFinite(low24hRaw) && low24hRaw > 0 ? low24hRaw : price)),
+    change,
+    changePct,
+    volume24h,
+    volume24hUsd,
+    ...(extras?.fundingRatePct !== undefined ? { fundingRatePct: extras.fundingRatePct } : {}),
+    ...(extras?.nextFundingTime !== undefined ? { nextFundingTime: extras.nextFundingTime } : {}),
+    ...(extras?.openInterestUsd !== undefined ? { openInterestUsd: extras.openInterestUsd } : {}),
+    updatedAt: Number(row.ts ?? 0) || Date.now(),
+  };
+}
+
+async function fetchOkxCryptoBook(meta: CryptoInstMeta, sz = 10): Promise<GoldOrderBook> {
+  const prev = cryptoBookCache.get(meta.instId);
+  try {
+    const r = await fetch(
+      `https://www.okx.com/api/v5/market/books?instId=${encodeURIComponent(meta.instId)}&sz=${sz}`,
+      {
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(5000),
+      },
+    );
+    if (!r.ok) throw new Error(`OKX book HTTP ${r.status}`);
+    const payload = (await r.json()) as {
+      code?: string;
+      data?: Array<{ bids?: string[][]; asks?: string[][] }>;
+    };
+    const top = payload.data?.[0];
+    const bids: RawBookTuple[] = (top?.bids ?? []).map((row) => ({
+      price: Number(row[0]),
+      qty: Number(row[1]) * meta.ctVal,
+      orderCount: Number.isFinite(Number(row[3])) ? Number(row[3]) : null,
+    }));
+    const asks: RawBookTuple[] = (top?.asks ?? []).map((row) => ({
+      price: Number(row[0]),
+      qty: Number(row[1]) * meta.ctVal,
+      orderCount: Number.isFinite(Number(row[3])) ? Number(row[3]) : null,
+    }));
+    if (bids.length > 0 && asks.length > 0) {
+      const built = buildOrderBookWithMeta(
+        meta.mode === 'FUT' ? 'okx_xau' : 'okx',
+        meta.mode === 'FUT' ? `OKX ${meta.asset} Perp` : `OKX ${meta.asset} Spot`,
+        meta.pairLabel,
+        bids,
+        asks,
+        Date.now(),
+        sz,
+      );
+      cryptoBookCache.set(meta.instId, built);
+      return built;
+    }
+    if (prev && prev.bids.length > 0 && prev.asks.length > 0) {
+      return prev;
+    }
+  } catch {
+    if (prev && prev.bids.length > 0 && prev.asks.length > 0) {
+      return prev;
+    }
+  }
+  return buildOrderBookWithMeta(
+    meta.mode === 'FUT' ? 'okx_xau' : 'okx',
+    meta.mode === 'FUT' ? `OKX ${meta.asset} Perp` : `OKX ${meta.asset} Spot`,
+    meta.pairLabel,
+    [],
+    [],
+    Date.now(),
+    sz,
+  );
+}
+
+async function fetchOkxCryptoCandles(
+  meta: CryptoInstMeta,
+  timeframe: Timeframe,
+  limit = 120,
+  force = false,
+): Promise<Candle[]> {
+  const cacheKey = `${meta.instId}:${timeframe}:${limit}`;
+  const now = Date.now();
+  const cached = cryptoChartCache.get(cacheKey);
+  const ttlMs = timeframe === '1m' ? 5_000 : timeframe === '5m' ? 12_000 : CRYPTO_CANDLES_TTL_MS;
+  if (!force && cached && cached.expiresAt > now) {
+    return cached.candles;
+  }
+  try {
+    const r = await fetch(
+      `https://www.okx.com/api/v5/market/candles?instId=${encodeURIComponent(meta.instId)}&bar=${encodeURIComponent(timeframe)}&limit=${limit}`,
+      {
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(5000),
+      },
+    );
+    if (!r.ok) return cached?.candles ?? [];
+    const payload = (await r.json()) as { data?: string[][] };
+    const candles = normalizeOkxXauCandles(Array.isArray(payload.data) ? payload.data : [], limit);
+    if (candles.length > 0) {
+      cryptoChartCache.set(cacheKey, { expiresAt: Date.now() + ttlMs, candles });
+    }
+    return candles.length > 0 ? candles : (cached?.candles ?? []);
+  } catch {
+    return cached?.candles ?? [];
+  }
+}
+
+async function fetchOkxSingleTicker(instId: string): Promise<OkxCryptoTickerRow | undefined> {
+  try {
+    const r = await fetch(
+      `https://www.okx.com/api/v5/market/ticker?instId=${encodeURIComponent(instId)}`,
+      { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(4500) },
+    );
+    if (!r.ok) return undefined;
+    const payload = (await r.json()) as { data?: OkxCryptoTickerRow[] };
+    return payload.data?.[0];
+  } catch {
+    return undefined;
+  }
+}
+
+async function fetchCryptoFundingAndOi(force = false) {
+  const now = Date.now();
+  if (!force && cryptoFundOiCache && cryptoFundOiCache.expiresAt > now) {
+    return cryptoFundOiCache;
+  }
+  const [btcFundRes, ethFundRes, swapOiRes] = await Promise.all([
+    fetch('https://www.okx.com/api/v5/public/funding-rate?instId=BTC-USDT-SWAP', { signal: AbortSignal.timeout(4500) })
+      .then((r) => (r.ok ? (r.json() as Promise<{ data?: Array<{ fundingRate?: string; nextFundingTime?: string }> }>) : { data: [] }))
+      .catch(() => ({ data: [] })),
+    fetch('https://www.okx.com/api/v5/public/funding-rate?instId=ETH-USDT-SWAP', { signal: AbortSignal.timeout(4500) })
+      .then((r) => (r.ok ? (r.json() as Promise<{ data?: Array<{ fundingRate?: string; nextFundingTime?: string }> }>) : { data: [] }))
+      .catch(() => ({ data: [] })),
+    fetch('https://www.okx.com/api/v5/public/open-interest?instType=SWAP', { signal: AbortSignal.timeout(4500) })
+      .then((r) => (r.ok ? (r.json() as Promise<{ data?: Array<{ instId?: string; oiUsd?: string }> }>) : { data: [] }))
+      .catch(() => ({ data: [] })),
+  ]);
+  const btcRow = btcFundRes.data?.[0];
+  const ethRow = ethFundRes.data?.[0];
+  const oiMap = new Map((swapOiRes.data ?? []).map((r) => [r.instId ?? '', Number(r.oiUsd ?? 0)]));
+  const next = {
+    expiresAt: Date.now() + CRYPTO_META_TTL_MS,
+    btcFunding: btcRow
+      ? {
+          fundingRatePct: btcRow.fundingRate ? Math.round(Number(btcRow.fundingRate) * 100 * 10_000) / 10_000 : cryptoFundOiCache?.btcFunding?.fundingRatePct,
+          nextFundingTime: btcRow.nextFundingTime ? Number(btcRow.nextFundingTime) : cryptoFundOiCache?.btcFunding?.nextFundingTime,
+        }
+      : cryptoFundOiCache?.btcFunding,
+    ethFunding: ethRow
+      ? {
+          fundingRatePct: ethRow.fundingRate ? Math.round(Number(ethRow.fundingRate) * 100 * 10_000) / 10_000 : cryptoFundOiCache?.ethFunding?.fundingRatePct,
+          nextFundingTime: ethRow.nextFundingTime ? Number(ethRow.nextFundingTime) : cryptoFundOiCache?.ethFunding?.nextFundingTime,
+        }
+      : cryptoFundOiCache?.ethFunding,
+    oiMap: oiMap.size > 0 ? oiMap : (cryptoFundOiCache?.oiMap ?? new Map<string, number>()),
+  };
+  cryptoFundOiCache = next;
+  return next;
+}
+
+async function fetchCryptoDeskLive(force = false): Promise<CryptoDeskResponse> {
+  const now = Date.now();
+  if (!force && cryptoDeskCache && cryptoDeskCache.expiresAt > now) {
+    return cryptoDeskCache.data;
+  }
+
+  const prev = cryptoDeskCache?.data ?? null;
+
+  // Step 1: Fetch 4 lightweight single tickers + cached funding/OI (avoids OKX burst rate-limit)
+  const [btcSpotRow, btcFutRow, ethSpotRow, ethFutRow, fundOi] = await Promise.all([
+    fetchOkxSingleTicker('BTC-USDT'),
+    fetchOkxSingleTicker('BTC-USDT-SWAP'),
+    fetchOkxSingleTicker('ETH-USDT'),
+    fetchOkxSingleTicker('ETH-USDT-SWAP'),
+    fetchCryptoFundingAndOi(force),
+  ]);
+
+  // Step 2: Fetch BTC 10-layer books, brief pause, then ETH 10-layer books + candles
+  const [btcSpotBook, btcFutBook] = await Promise.all([
+    fetchOkxCryptoBook(CRYPTO_META['BTC-SPOT'], 10),
+    fetchOkxCryptoBook(CRYPTO_META['BTC-FUT'], 10),
+  ]);
+  await new Promise((resolve) => setTimeout(resolve, 65));
+  const [ethSpotBook, ethFutBook, btcSpotCandles, btcFutCandles, ethSpotCandles, ethFutCandles] =
+    await Promise.all([
+      fetchOkxCryptoBook(CRYPTO_META['ETH-SPOT'], 10),
+      fetchOkxCryptoBook(CRYPTO_META['ETH-FUT'], 10),
+      fetchOkxCryptoCandles(CRYPTO_META['BTC-SPOT'], '5m', 72, force),
+      fetchOkxCryptoCandles(CRYPTO_META['BTC-FUT'], '5m', 72, force),
+      fetchOkxCryptoCandles(CRYPTO_META['ETH-SPOT'], '5m', 72, force),
+      fetchOkxCryptoCandles(CRYPTO_META['ETH-FUT'], '5m', 72, force),
+    ]);
+
+  const btcSpot = buildCryptoTickerFromOkx(CRYPTO_META['BTC-SPOT'], btcSpotRow) ?? prev?.btcSpot ?? null;
+  const ethSpot = buildCryptoTickerFromOkx(CRYPTO_META['ETH-SPOT'], ethSpotRow) ?? prev?.ethSpot ?? null;
+  const btcFutures =
+    buildCryptoTickerFromOkx(CRYPTO_META['BTC-FUT'], btcFutRow, {
+      fundingRatePct: fundOi.btcFunding?.fundingRatePct,
+      nextFundingTime: fundOi.btcFunding?.nextFundingTime,
+      openInterestUsd: fundOi.oiMap.get('BTC-USDT-SWAP')
+        ? Math.round(fundOi.oiMap.get('BTC-USDT-SWAP')!)
+        : prev?.btcFutures?.openInterestUsd,
+    }) ?? prev?.btcFutures ?? null;
+  const ethFutures =
+    buildCryptoTickerFromOkx(CRYPTO_META['ETH-FUT'], ethFutRow, {
+      fundingRatePct: fundOi.ethFunding?.fundingRatePct,
+      nextFundingTime: fundOi.ethFunding?.nextFundingTime,
+      openInterestUsd: fundOi.oiMap.get('ETH-USDT-SWAP')
+        ? Math.round(fundOi.oiMap.get('ETH-USDT-SWAP')!)
+        : prev?.ethFutures?.openInterestUsd,
+    }) ?? prev?.ethFutures ?? null;
+
+  if (btcSpot && btcFutures) {
+    btcFutures.basisUsd = round2(btcFutures.price - btcSpot.price);
+    btcFutures.basisPct = btcSpot.price > 0 ? round2((btcFutures.basisUsd / btcSpot.price) * 100) : 0;
+  }
+  if (ethSpot && ethFutures) {
+    ethFutures.basisUsd = round2(ethFutures.price - ethSpot.price);
+    ethFutures.basisPct = ethSpot.price > 0 ? round2((ethFutures.basisUsd / ethSpot.price) * 100) : 0;
+  }
+
+  const toPts = (arr: Candle[]): GoldIntradayPoint[] =>
+    arr.map((c) => ({ time: c.time, price: round2(c.close) }));
+
+  const btcSpotPts = btcSpotCandles.length > 0 ? toPts(btcSpotCandles) : (prev?.candles['BTC-SPOT'] ?? []);
+  const btcFutPts = btcFutCandles.length > 0 ? toPts(btcFutCandles) : (prev?.candles['BTC-FUT'] ?? []);
+  const ethSpotPts = ethSpotCandles.length > 0 ? toPts(ethSpotCandles) : (prev?.candles['ETH-SPOT'] ?? []);
+  const ethFutPts = ethFutCandles.length > 0 ? toPts(ethFutCandles) : (prev?.candles['ETH-FUT'] ?? []);
+
+  const hasPartial = !btcSpot || !btcFutures || !ethSpot || !ethFutures ||
+    btcSpotBook.bids.length === 0 || btcFutBook.bids.length === 0 ||
+    ethSpotBook.bids.length === 0 || ethFutBook.bids.length === 0;
+
+  const data: CryptoDeskResponse = {
+    source: 'okx_crypto',
+    fetchedAt: Date.now(),
+    btcSpot,
+    btcFutures,
+    ethSpot,
+    ethFutures,
+    orderBooks: {
+      'BTC-SPOT': btcSpotBook,
+      'BTC-FUT': btcFutBook,
+      'ETH-SPOT': ethSpotBook,
+      'ETH-FUT': ethFutBook,
+    },
+    candles: {
+      'BTC-SPOT': btcSpotPts,
+      'BTC-FUT': btcFutPts,
+      'ETH-SPOT': ethSpotPts,
+      'ETH-FUT': ethFutPts,
+    },
+    partial: hasPartial,
+  };
+
+  cryptoDeskCache = {
+    expiresAt: Date.now() + (hasPartial ? 1_200 : CRYPTO_DESK_TTL_MS),
+    data,
+  };
+  return data;
+}
+
+app.get('/api/market/crypto', async (req, res) => {
+  const force = req.query.force === '1';
+  try {
+    const data = await fetchCryptoDeskLive(force);
+    res.json(data);
+  } catch (err) {
+    res.status(502).json({
+      error: err instanceof Error ? err.message : 'Unable to load BTC & ETH Spot/Futures data.',
+    });
+  }
+});
+
+app.get('/api/market/crypto/chart', async (req, res) => {
+  const asset: CryptoAssetSymbol =
+    String(req.query.asset ?? 'BTC').toUpperCase().trim() === 'ETH' ? 'ETH' : 'BTC';
+  const mode: CryptoInstrumentMode =
+    String(req.query.mode ?? 'FUT').toUpperCase().trim() === 'SPOT' ? 'SPOT' : 'FUT';
+  const rawTf = String(req.query.tf ?? req.query.timeframe ?? '5m').trim() as Timeframe;
+  const timeframe: Timeframe = VALID_TIMEFRAMES.has(rawTf) ? rawTf : '5m';
+  const force = req.query.force === '1';
+  const key: CryptoKey = `${asset}-${mode}`;
+  const meta = CRYPTO_META[key];
+
+  try {
+    const [candles, desk] = await Promise.all([
+      fetchOkxCryptoCandles(meta, timeframe, 120, force),
+      fetchCryptoDeskLive(false).catch(() => cryptoDeskCache?.data ?? null),
+    ]);
+    const ticker =
+      key === 'BTC-SPOT'
+        ? desk?.btcSpot ?? null
+        : key === 'BTC-FUT'
+          ? desk?.btcFutures ?? null
+          : key === 'ETH-SPOT'
+            ? desk?.ethSpot ?? null
+            : desk?.ethFutures ?? null;
+
+    res.json({
+      asset,
+      mode,
+      instId: meta.instId,
+      timeframe,
+      source: 'okx_crypto',
+      fetchedAt: Date.now(),
+      candles,
+      ticker,
+    } satisfies CryptoChartResponse);
+  } catch (err) {
+    res.status(502).json({
+      error: err instanceof Error ? err.message : 'Unable to load crypto candlestick data.',
     });
   }
 });

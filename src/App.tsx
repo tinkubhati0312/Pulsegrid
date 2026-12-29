@@ -17,6 +17,7 @@ import { AlertModal } from './components/AlertModal';
 import { AlertsPanel } from './components/AlertsPanel';
 import { AuthButton } from './components/AuthButton';
 import { AutoPilotView } from './components/AutoPilotView';
+import { CryptoDeskView } from './components/CryptoDeskView';
 import { GoldDeskView } from './components/GoldDeskView';
 import { IntradayBoostBar } from './components/IntradayBoostBar';
 import { LiveChart } from './components/LiveChart';
@@ -57,6 +58,7 @@ import type {
   Candle,
   ChartOverlays,
   ClosedPaperTrade,
+  CryptoDeskResponse,
   FeedStatus,
   FilterCriteria,
   GoldDeskResponse,
@@ -101,6 +103,17 @@ import {
   type XauUsdTradePlan,
 } from './utils/xauusdAutoTrader';
 import {
+  DEFAULT_CRYPTO_AUTO_RULES,
+  computeCryptoDailyStats,
+  createCryptoPositionFromPlan,
+  evaluateCryptoAutoPilot,
+  isCryptoPosition,
+  processCryptoPaperTick,
+  type CryptoAutoRules,
+  type CryptoDeskSymbol,
+  type CryptoTradePlan,
+} from './utils/cryptoAutoTrader';
+import {
   DEFAULT_AUTO_RULES,
   computeDailyTradesTaken,
   computeMarketBias,
@@ -143,6 +156,7 @@ const GOLD_RULES_KEY = 'liquidity_observer_gold_rules_v1';
 const LEGACY_GOLD_RULES_KEY = 'pulsegrid_gold_rules_v1';
 const XAU_RULES_KEY = 'liquidity_observer_xau_rules_v1';
 const LEGACY_XAU_RULES_KEY = 'pulsegrid_xau_rules_v1';
+const CRYPTO_RULES_KEY = 'liquidity_observer_crypto_rules_v1';
 
 function readStorageWithLegacyFallback(primaryKey: string, legacyKey: string): string | null {
   try {
@@ -169,6 +183,16 @@ function loadXauRules(): XauUsdAutoRules {
     return { ...DEFAULT_XAU_AUTO_RULES, ...(JSON.parse(raw) as Partial<XauUsdAutoRules>) };
   } catch {
     return DEFAULT_XAU_AUTO_RULES;
+  }
+}
+
+function loadCryptoRules(): CryptoAutoRules {
+  try {
+    const raw = window.localStorage.getItem(CRYPTO_RULES_KEY);
+    if (!raw) return DEFAULT_CRYPTO_AUTO_RULES;
+    return { ...DEFAULT_CRYPTO_AUTO_RULES, ...(JSON.parse(raw) as Partial<CryptoAutoRules>) };
+  } catch {
+    return DEFAULT_CRYPTO_AUTO_RULES;
   }
 }
 
@@ -203,6 +227,7 @@ const NAV_ITEMS: { id: NavSection; label: string }[] = [
   { id: 'pnl', label: 'P&L' },
   { id: 'oi', label: 'OI Pulse' },
   { id: 'gold', label: 'Gold' },
+  { id: 'crypto', label: 'Crypto' },
   { id: 'charts', label: 'Charts' },
   { id: 'sectors', label: 'Sectors' },
   { id: 'alerts', label: 'Alerts' },
@@ -401,8 +426,8 @@ export default function App() {
   const oiSummaryRef = useRef(oiSummaryBySymbol);
   oiSummaryRef.current = oiSummaryBySymbol;
 
-  // Gold Futures & XAUUSD Spot Auto-Pilot state & live refs
-  const [autoPilotInitialDesk, setAutoPilotInitialDesk] = useState<'equities' | 'gold' | 'xauusd' | 'mt5'>('equities');
+  // Gold Futures, XAUUSD Spot & Crypto BTC/ETH Auto-Pilot state & live refs
+  const [autoPilotInitialDesk, setAutoPilotInitialDesk] = useState<'equities' | 'gold' | 'xauusd' | 'crypto' | 'mt5'>('equities');
   const [goldRules, setGoldRules] = useState<GoldAutoRules>(() => loadGoldRules());
   const goldRulesRef = useRef(goldRules);
   goldRulesRef.current = goldRules;
@@ -422,6 +447,13 @@ export default function App() {
   const [xauData, setXauData] = useState<XauUsdResponse | null>(null);
   const xauRef = useRef<XauUsdResponse | null>(null);
   xauRef.current = xauData;
+
+  const [cryptoRules, setCryptoRules] = useState<CryptoAutoRules>(() => loadCryptoRules());
+  const cryptoRulesRef = useRef(cryptoRules);
+  cryptoRulesRef.current = cryptoRules;
+  const [cryptoData, setCryptoData] = useState<CryptoDeskResponse | null>(null);
+  const cryptoRef = useRef<CryptoDeskResponse | null>(null);
+  cryptoRef.current = cryptoData;
 
   // MetaTrader 5 (MT5) Bridge state (authoritative settings/queue live on server)
   const [mt5Status, setMt5Status] = useState<Mt5StatusResponse | null>(null);
@@ -908,7 +940,7 @@ export default function App() {
             }
           }
 
-          // 2. Partial T1 hits (update SL to BE & qty)
+          // 2. Partial T1 hits (update SL to Cost & qty)
           for (const pos of nextOpen) {
             const prevPos = prevOpenById.get(pos.id);
             if (prevPos && !prevPos.t1Hit && pos.t1Hit) {
@@ -1005,6 +1037,14 @@ export default function App() {
       // Ignore quota errors
     }
   }, [xauRules]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(CRYPTO_RULES_KEY, JSON.stringify(cryptoRules));
+    } catch {
+      // Ignore quota errors
+    }
+  }, [cryptoRules]);
 
   // Live COMEX Gold Futures polling & automated entry/exit engine (signed-in accounts)
   const runGoldTick = useCallback(async () => {
@@ -1420,8 +1460,8 @@ export default function App() {
                   stopLoss: pos.stopLoss,
                   target: pos.target2,
                   positionRef: pos.id,
-                  comment: 'LO_AP_BE',
-                  idempotencyKey: `xau-be-${pos.id}`,
+                  comment: 'LO_AP_COST',
+                  idempotencyKey: `xau-cost-${pos.id}`,
                   source: 'autopilot',
                 });
               }
@@ -1500,6 +1540,179 @@ export default function App() {
     }, pollMs);
     return () => window.clearInterval(id);
   }, [authReady, isLive, navSection, chartInstrument, xauVenue, runXauTick]);
+
+  // Live BTC & ETH Spot + Perpetual Futures polling & automated entry/exit engine
+  const runCryptoTick = useCallback(
+    async (force = false) => {
+      try {
+        const res = await fetch(`/api/market/crypto${force ? '?force=1' : ''}`);
+        if (!res.ok) return;
+        const payload = (await res.json()) as CryptoDeskResponse;
+        cryptoRef.current = payload;
+        setCryptoData(payload);
+
+        const pricesBySymbol: Partial<Record<CryptoDeskSymbol, number>> = {
+          'BTC-SPOT': payload.btcSpot?.price,
+          'BTC-FUT': payload.btcFutures?.price,
+          'ETH-SPOT': payload.ethSpot?.price,
+          'ETH-FUT': payload.ethFutures?.price,
+        };
+
+        const currentUid = userRef.current?.uid;
+        if (!currentUid) return;
+
+        const nowMs = Date.now();
+        const today = getTodayKey(nowMs);
+        const ap = autoPilotRef.current;
+        const cRules = cryptoRulesRef.current;
+        const evaluation = evaluateCryptoAutoPilot(payload, cRules);
+
+        // 1. Update open Crypto positions & evaluate SL / T1 (50% cut + SL at Cost) / T2 exits
+        const tickRes = processCryptoPaperTick(
+          ap.openPositions,
+          pricesBySymbol,
+          evaluation.domFlipAgainst,
+          cRules,
+          nowMs,
+        );
+        let nextOpen = tickRes.openPositions;
+        const nextClosed =
+          tickRes.closedTrades.length > 0
+            ? [...tickRes.closedTrades, ...ap.closedTrades].slice(0, 120)
+            : ap.closedTrades;
+
+        const cryptoEvents: AlertEvent[] = tickRes.events.map((ev) => ({
+          id: `crypto-exit-${ev.symbol}-${nowMs}-${Math.random().toString(36).slice(2, 5)}`,
+          ruleId: 'autopilot',
+          symbol: ev.symbol,
+          market: 'US',
+          condition: 'price_above',
+          threshold: pricesBySymbol[ev.symbol as CryptoDeskSymbol] ?? 0,
+          observedValue: pricesBySymbol[ev.symbol as CryptoDeskSymbol] ?? 0,
+          priceAtTrigger: pricesBySymbol[ev.symbol as CryptoDeskSymbol] ?? 0,
+          message: ev.message,
+          timestamp: nowMs,
+        }));
+
+        // 2. Auto-entry when Crypto Auto: ON, slots available, and within daily caps
+        const stats = computeCryptoDailyStats(nextOpen, nextClosed, today);
+        const maxLossUsd = (cRules.capital * cRules.maxDailyLossPct) / 100;
+        const lossHalted = maxLossUsd > 0 && stats.total <= -maxLossUsd;
+        const capHit = stats.tradesTaken >= Math.max(1, Math.round(cRules.maxTradesPerDay));
+        const maxSlots = Math.max(1, Math.round(cRules.maxOpenPositions));
+
+        if (cRules.enabled && !lossHalted && !capHit && stats.openCount < maxSlots) {
+          let openCount = stats.openCount;
+          let tradesCount = stats.tradesTaken;
+          const openSyms = new Set(nextOpen.filter(isCryptoPosition).map((p) => p.symbol));
+
+          for (const plan of evaluation.qualifiedPlans) {
+            if (openCount >= maxSlots || tradesCount >= Math.max(1, Math.round(cRules.maxTradesPerDay))) {
+              break;
+            }
+            if (openSyms.has(plan.symbol)) continue;
+            const recentlyClosedSame = nextClosed.find(
+              (t) => t.symbol === plan.symbol && t.closedAt >= nowMs - 5 * 60_000,
+            );
+            if (recentlyClosedSame) continue;
+
+            const bias = plan.asset === 'ETH' ? evaluation.ethBias : evaluation.btcBias;
+            const pos = createCryptoPositionFromPlan(plan, bias, nowMs);
+            nextOpen = [pos, ...nextOpen];
+            openSyms.add(plan.symbol);
+            openCount += 1;
+            tradesCount += 1;
+            cryptoEvents.push({
+              id: `crypto-entry-${plan.symbol}-${nowMs}-${Math.random().toString(36).slice(2, 5)}`,
+              ruleId: 'autopilot',
+              symbol: pos.symbol,
+              market: 'US',
+              condition: pos.side === 'BUY' ? 'price_above' : 'price_below',
+              threshold: pos.entryPrice,
+              observedValue: pos.entryPrice,
+              priceAtTrigger: pos.entryPrice,
+              message: `Crypto Auto ${pos.side} ${plan.contractLabel} @ $${pos.entryPrice.toLocaleString('en-US', { minimumFractionDigits: 2 })} (SL $${pos.stopLoss.toFixed(2)})`,
+              timestamp: nowMs,
+            });
+          }
+        }
+
+        // 3. Discrete Firestore persistence
+        const prevOpenById = new Map(ap.openPositions.map((p) => [p.id, p]));
+        const nextOpenById = new Map(nextOpen.map((p) => [p.id, p]));
+        const handledTradeIds = new Set<string>();
+
+        for (const pos of nextOpen) {
+          if (isCryptoPosition(pos) && !prevOpenById.has(pos.id)) {
+            void createPositionDoc(currentUid, pos).catch(() => setSyncState('error'));
+          } else if (isCryptoPosition(pos)) {
+            const prevPos = prevOpenById.get(pos.id);
+            if (prevPos && !prevPos.t1Hit && pos.t1Hit) {
+              void markPositionT1HitDoc(currentUid, pos).catch(() => setSyncState('error'));
+            }
+          }
+        }
+
+        for (const prevPos of ap.openPositions) {
+          if (isCryptoPosition(prevPos) && !nextOpenById.has(prevPos.id)) {
+            const matchedTrade = tickRes.closedTrades.find(
+              (t) =>
+                t.symbol === prevPos.symbol &&
+                t.openedAt === prevPos.openedAt &&
+                (t.exitReason === 'SL_HIT' ||
+                  t.exitReason === 'T2_HIT' ||
+                  t.exitReason === 'BIAS_REVERSAL'),
+            );
+            if (matchedTrade) {
+              handledTradeIds.add(matchedTrade.id);
+              void closePositionAndLogTrade(currentUid, prevPos.id, matchedTrade).catch(() =>
+                setSyncState('error'),
+              );
+            }
+          }
+        }
+
+        const partialTrades = tickRes.closedTrades.filter((t) => !handledTradeIds.has(t.id));
+        if (partialTrades.length > 0) {
+          void createClosedTradesBatch(currentUid, partialTrades).catch(() =>
+            setSyncState('error'),
+          );
+        }
+
+        if (
+          tickRes.closedTrades.length > 0 ||
+          nextOpen !== ap.openPositions ||
+          ap.openPositions.some(isCryptoPosition)
+        ) {
+          setAutoPilot((prev) => ({
+            ...prev,
+            dayKey: today,
+            openPositions: nextOpen,
+            closedTrades: nextClosed,
+          }));
+        }
+
+        if (cryptoEvents.length > 0) {
+          dispatchNotificationEvents(cryptoEvents);
+        }
+      } catch {
+        // Transient crypto feed error — keep cached data
+      }
+    },
+    [dispatchNotificationEvents],
+  );
+
+  useEffect(() => {
+    if (!authReady) return;
+    const isCryptoActive = navSection === 'crypto' || navSection === 'autopilot';
+    void runCryptoTick(false);
+    if (!isLive) return;
+    const pollMs = isCryptoActive ? 6_000 : 18_000;
+    const id = window.setInterval(() => {
+      void runCryptoTick(false);
+    }, pollMs);
+    return () => window.clearInterval(id);
+  }, [authReady, isLive, navSection, runCryptoTick]);
 
   // MT5 Bridge polling & Firebase-authenticated command helpers
   const refreshMt5Status = useCallback(async () => {
@@ -1798,7 +2011,11 @@ export default function App() {
   const openPositionsCount = useMemo(
     () =>
       autoPilot.openPositions.filter(
-        (p) => p.market === market || isGoldFuturesPosition(p) || isXauUsdPosition(p),
+        (p) =>
+          p.market === market ||
+          isGoldFuturesPosition(p) ||
+          isXauUsdPosition(p) ||
+          isCryptoPosition(p),
       ).length,
     [autoPilot.openPositions, market],
   );
@@ -2349,9 +2566,19 @@ export default function App() {
       ? round2(xauRef.current?.spot?.price ?? pos.currentPrice)
       : isGoldFuturesPosition(pos)
         ? round2(goldDeskRef.current?.gold?.price ?? pos.currentPrice)
-        : live
-          ? resolveLivePositionPrice(pos, live.price, oi)
-          : round2(pos.currentPrice);
+        : isCryptoPosition(pos)
+          ? round2(
+              (pos.symbol === 'BTC-SPOT'
+                ? cryptoRef.current?.btcSpot?.price
+                : pos.symbol === 'BTC-FUT'
+                  ? cryptoRef.current?.btcFutures?.price
+                  : pos.symbol === 'ETH-SPOT'
+                    ? cryptoRef.current?.ethSpot?.price
+                    : cryptoRef.current?.ethFutures?.price) ?? pos.currentPrice,
+            )
+          : live
+            ? resolveLivePositionPrice(pos, live.price, oi)
+            : round2(pos.currentPrice);
     const pnl = computeUnrealizedPnL(pos, exitPrice);
     const isBuy = pos.side === 'BUY';
     const pnlPct = round2(
@@ -2374,7 +2601,7 @@ export default function App() {
       biasAtEntry: pos.biasAtEntry,
       openedAt: pos.openedAt,
       closedAt: nowMs,
-      note: 'Closed manually',
+      note: pos.t1Hit ? 'Closed manually (after T1 partial)' : 'Closed manually',
       instrumentType: pos.instrumentType ?? 'FUT',
       contractLabel: pos.contractLabel ?? `${pos.symbol} FUT`,
       lotSize: pos.lotSize ?? 1,
@@ -2411,10 +2638,22 @@ export default function App() {
 
   const handleResetPaper = () => {
     const posIds = autoPilot.openPositions
-      .filter((p) => p.market === market && !isGoldFuturesPosition(p) && !isXauUsdPosition(p))
+      .filter(
+        (p) =>
+          p.market === market &&
+          !isGoldFuturesPosition(p) &&
+          !isXauUsdPosition(p) &&
+          !isCryptoPosition(p),
+      )
       .map((p) => p.id);
     const tradeIds = autoPilot.closedTrades
-      .filter((t) => t.market === market && !isGoldFuturesPosition(t) && !isXauUsdPosition(t))
+      .filter(
+        (t) =>
+          t.market === market &&
+          !isGoldFuturesPosition(t) &&
+          !isXauUsdPosition(t) &&
+          !isCryptoPosition(t),
+      )
       .map((t) => t.id);
     const nextRules = { ...autoPilot.rules, enabled: false };
 
@@ -2422,10 +2661,22 @@ export default function App() {
       ...prev,
       rules: nextRules,
       openPositions: prev.openPositions.filter(
-        (p) => !(p.market === market && !isGoldFuturesPosition(p) && !isXauUsdPosition(p)),
+        (p) =>
+          !(
+            p.market === market &&
+            !isGoldFuturesPosition(p) &&
+            !isXauUsdPosition(p) &&
+            !isCryptoPosition(p)
+          ),
       ),
       closedTrades: prev.closedTrades.filter(
-        (t) => !(t.market === market && !isGoldFuturesPosition(t) && !isXauUsdPosition(t)),
+        (t) =>
+          !(
+            t.market === market &&
+            !isGoldFuturesPosition(t) &&
+            !isXauUsdPosition(t) &&
+            !isCryptoPosition(t)
+          ),
       ),
       dayKey: getTodayKey(),
     }));
@@ -2561,6 +2812,76 @@ export default function App() {
     }
   };
 
+  const handleUpdateCryptoRules = (patch: Partial<CryptoAutoRules>) => {
+    setCryptoRules((prev) => ({ ...prev, ...patch }));
+  };
+
+  const handleExecuteCryptoPlan = (plan: CryptoTradePlan) => {
+    const currentUid = userRef.current?.uid;
+    if (!currentUid) {
+      setNavSection('autopilot');
+      return;
+    }
+    const nowMs = Date.now();
+    const today = getTodayKey(nowMs);
+    const current = autoPilotRef.current;
+    const stats = computeCryptoDailyStats(current.openPositions, current.closedTrades, today);
+    const maxSlots = Math.max(1, Math.round(cryptoRules.maxOpenPositions));
+    const maxDay = Math.max(1, Math.round(cryptoRules.maxTradesPerDay));
+    if (
+      stats.openCount >= maxSlots ||
+      stats.tradesTaken >= maxDay ||
+      current.openPositions.some((p) => p.symbol === plan.symbol)
+    ) {
+      return;
+    }
+    const pos = createCryptoPositionFromPlan(
+      plan,
+      plan.side === 'BUY' ? 'bullish' : 'bearish',
+      nowMs,
+    );
+    setAutoPilot((prev) => ({
+      ...prev,
+      openPositions: [pos, ...prev.openPositions],
+    }));
+    void createPositionDoc(currentUid, pos).catch(() => setSyncState('error'));
+    dispatchNotificationEvents([
+      {
+        id: `crypto-manual-${nowMs}`,
+        ruleId: 'autopilot',
+        symbol: pos.symbol,
+        market: 'US',
+        condition: pos.side === 'BUY' ? 'price_above' : 'price_below',
+        threshold: pos.entryPrice,
+        observedValue: pos.entryPrice,
+        priceAtTrigger: pos.entryPrice,
+        message: `Crypto Paper ${pos.side} ${plan.contractLabel} @ $${pos.entryPrice.toLocaleString('en-US', { minimumFractionDigits: 2 })} (SL $${pos.stopLoss.toFixed(2)})`,
+        timestamp: nowMs,
+      },
+    ]);
+  };
+
+  const handleResetCryptoPaper = () => {
+    const posIds = autoPilot.openPositions
+      .filter(isCryptoPosition)
+      .map((p) => p.id);
+    const tradeIds = autoPilot.closedTrades
+      .filter(isCryptoPosition)
+      .map((t) => t.id);
+    setCryptoRules((prev) => ({ ...prev, enabled: false }));
+    setAutoPilot((prev) => ({
+      ...prev,
+      openPositions: prev.openPositions.filter((p) => !isCryptoPosition(p)),
+      closedTrades: prev.closedTrades.filter((t) => !isCryptoPosition(t)),
+    }));
+    const currentUid = userRef.current?.uid;
+    if (currentUid && (posIds.length > 0 || tradeIds.length > 0)) {
+      void deletePaperDataForMarket(currentUid, posIds, tradeIds).catch(() =>
+        setSyncState('error'),
+      );
+    }
+  };
+
   const isDark = theme === 'dark';
 
   return (
@@ -2604,10 +2925,10 @@ export default function App() {
                     aria-label="Login required"
                   />
                 )}
-                {user && item.id === 'autopilot' && (autoPilot.rules.enabled || goldRules.enabled || xauRules.enabled || openPositionsCount > 0) && (
+                {user && item.id === 'autopilot' && (autoPilot.rules.enabled || goldRules.enabled || xauRules.enabled || cryptoRules.enabled || openPositionsCount > 0) && (
                   <span
                     className={`font-mono-num text-[11px] font-semibold ${
-                      autoPilot.rules.enabled || goldRules.enabled || xauRules.enabled
+                      autoPilot.rules.enabled || goldRules.enabled || xauRules.enabled || cryptoRules.enabled
                         ? 'text-emerald-600 dark:text-emerald-400'
                         : 'text-blue-600 dark:text-blue-400'
                     }`}
@@ -2757,6 +3078,36 @@ export default function App() {
                 }`}
               >
                 {formatSignedPct(xauData.spot.changePct)}
+              </span>
+            )}
+          </button>
+
+          {/* Live BTC/ETH Spot & Futures Quick-Jump into Crypto Desk */}
+          <button
+            type="button"
+            onClick={() => setNavSection('crypto')}
+            title="Open live BTC & ETH Spot + Perpetual Futures Desk & 10-layer DOM"
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-xs transition-colors whitespace-nowrap shrink-0 ${
+              navSection === 'crypto'
+                ? 'border-blue-500/60 bg-blue-500/12 text-blue-700 dark:text-blue-300'
+                : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] text-slate-700 dark:text-slate-200 hover:border-blue-500/50'
+            }`}
+          >
+            <span className="font-semibold text-blue-600 dark:text-blue-400">BTC/USD</span>
+            <span className="font-mono-num font-semibold">
+              {cryptoData?.btcFutures
+                ? `$${cryptoData.btcFutures.price.toLocaleString('en-US', { maximumFractionDigits: 0 })}`
+                : 'Spot & Fut'}
+            </span>
+            {cryptoData?.btcFutures && (
+              <span
+                className={`font-mono-num text-[11px] font-medium ${
+                  cryptoData.btcFutures.changePct >= 0
+                    ? 'text-emerald-600 dark:text-emerald-400'
+                    : 'text-rose-600 dark:text-rose-400'
+                }`}
+              >
+                {formatSignedPct(cryptoData.btcFutures.changePct)}
               </span>
             )}
           </button>
@@ -2931,6 +3282,12 @@ export default function App() {
               onUpdateXauRules={handleUpdateXauRules}
               onExecuteXauPlan={handleExecuteXauPlan}
               onResetXauPaper={handleResetXauPaper}
+              cryptoData={cryptoData}
+              cryptoRules={cryptoRules}
+              onUpdateCryptoRules={handleUpdateCryptoRules}
+              onExecuteCryptoPlan={handleExecuteCryptoPlan}
+              onResetCryptoPaper={handleResetCryptoPaper}
+              onOpenCryptoDesk={() => setNavSection('crypto')}
               mt5Status={mt5Status}
               mt5Loading={mt5Loading}
               mt5Error={mt5Error}
@@ -3010,6 +3367,25 @@ export default function App() {
               setNavSection('charts');
             }}
             onOpenAlertModal={(sym, price) => handleOpenAlertModal(sym, price)}
+          />
+        )}
+
+        {/* BTC & ETH SPOT + PERPETUAL FUTURES DESK VIEW */}
+        {navSection === 'crypto' && (
+          <CryptoDeskView
+            data={cryptoData}
+            isDark={isDark}
+            overlays={overlays}
+            onToggleOverlay={handleToggleOverlay}
+            alerts={alerts}
+            watchlist={watchlistSet}
+            onToggleWatchlist={handleToggleWatchlist}
+            onOpenAlertModal={(sym, price) => handleOpenAlertModal(sym, price)}
+            onOpenCryptoAutoPilot={() => {
+              setAutoPilotInitialDesk('crypto');
+              setNavSection('autopilot');
+            }}
+            onRefreshDesk={() => void runCryptoTick(true)}
           />
         )}
 

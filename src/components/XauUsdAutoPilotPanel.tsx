@@ -1046,7 +1046,7 @@ export function XauUsdAutoPilotPanel({
               Step 3 · Automated XAUUSD Setups ({rules.lotCode} Standard Lot)
             </h3>
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              Pullback, Day High/Low Breakout, and 10-Layer DOM Imbalance Scalp with wall-anchored SL, T1 (50% + BE trail), and T2.
+              Pullback, Day High/Low Breakout, and 10-Layer DOM Imbalance Scalp with wall-anchored SL, T1 (50% + Cost SL), and T2.
             </p>
           </div>
           <span className="text-[11px] font-mono-num text-slate-500 dark:text-slate-400">
@@ -1310,7 +1310,7 @@ export function XauUsdAutoPilotPanel({
           </div>
           <div className="flex flex-wrap items-center gap-3">
             <span className="text-[11px] text-slate-500 dark:text-slate-400">
-              Step 4 · Live XAU/USD SL / T1 (50% + BE) / T2 &amp; Flip Monitoring
+              Step 4 · Live XAU/USD SL / T1 (50% + Cost SL) / T2 &amp; Flip Monitoring
             </span>
             {bookTab === 'journal' && (
               <button
@@ -1354,7 +1354,9 @@ export function XauUsdAutoPilotPanel({
                           {pos.contractLabel || `XAUUSD ${(pos.quantity / 100).toFixed(2)} Lot`}
                         </div>
                         <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                          {pos.t1Hit ? 'T1 hit · SL trailed to BE' : `Opened ${formatTimeShort(pos.openedAt)}`}
+                          {pos.t1Hit
+                            ? `T1 ${pos.realizedPnL >= 0 ? '+' : ''}${fmtUsd(pos.realizedPnL)} booked · SL @ Cost`
+                            : `Opened ${formatTimeShort(pos.openedAt)}`}
                           {pos.counterTrend ? ' · DOM Scalp' : ''}
                         </div>
                       </td>
@@ -1388,8 +1390,15 @@ export function XauUsdAutoPilotPanel({
                               : 'text-slate-500 dark:text-slate-400'
                         }`}
                       >
-                        {pos.unrealizedPnL >= 0 ? '+' : ''}
-                        {fmtUsd(pos.unrealizedPnL)}
+                        <div>
+                          {pos.unrealizedPnL >= 0 ? '+' : ''}
+                          {fmtUsd(pos.unrealizedPnL)}
+                        </div>
+                        {pos.t1Hit && pos.realizedPnL !== 0 && (
+                          <div className="text-[10px] font-medium text-emerald-600/80 dark:text-emerald-400/80">
+                            T1 {pos.realizedPnL >= 0 ? '+' : ''}{fmtUsd(pos.realizedPnL)}
+                          </div>
+                        )}
                       </td>
                       <td className="py-2.5 px-3 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-1.5">

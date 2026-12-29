@@ -166,10 +166,17 @@ function normalizeInstrumentType(val: unknown): InstrumentType {
 }
 
 function buildPositionDoc(uid: string, pos: PaperPosition, id: string) {
-  const quantity = Math.max(1, Number.isFinite(pos.quantity) ? pos.quantity : 1);
+  const quantity = Math.max(
+    0.0001,
+    Math.round((Number.isFinite(pos.quantity) ? pos.quantity : 1) * 10_000) / 10_000,
+  );
   const lotSize = Math.max(1, Number.isFinite(pos.lotSize) ? Math.round(pos.lotSize!) : 1);
   const lots = Math.max(1, Number.isFinite(pos.lots) ? Math.round(pos.lots!) : Math.max(1, Math.round(quantity / lotSize)));
   const entryPrice = Math.max(0.01, Number.isFinite(pos.entryPrice) ? pos.entryPrice : 1);
+  const initialQty = Math.max(
+    0.0001,
+    Math.round((Number.isFinite(pos.initialQuantity) ? pos.initialQuantity : quantity) * 10_000) / 10_000,
+  );
   return {
     id,
     ownerId: uid,
@@ -178,7 +185,7 @@ function buildPositionDoc(uid: string, pos: PaperPosition, id: string) {
     sector: (pos.sector || 'General').slice(0, 60),
     side: pos.side,
     quantity,
-    initialQuantity: Math.max(1, Number.isFinite(pos.initialQuantity) ? pos.initialQuantity : 1),
+    initialQuantity: initialQty,
     entryPrice,
     stopLoss: Math.max(0.01, Number.isFinite(pos.stopLoss) ? pos.stopLoss : 0.01),
     target1: Math.max(0.01, Number.isFinite(pos.target1) ? pos.target1 : 0.01),
@@ -206,7 +213,10 @@ function buildPositionDoc(uid: string, pos: PaperPosition, id: string) {
 }
 
 function buildTradeDoc(uid: string, trade: ClosedPaperTrade, id: string) {
-  const quantity = Math.max(1, Number.isFinite(trade.quantity) ? trade.quantity : 1);
+  const quantity = Math.max(
+    0.0001,
+    Math.round((Number.isFinite(trade.quantity) ? trade.quantity : 1) * 10_000) / 10_000,
+  );
   const lotSize = Math.max(1, Number.isFinite(trade.lotSize) ? Math.round(trade.lotSize!) : 1);
   const lots = Math.max(1, Number.isFinite(trade.lots) ? Math.round(trade.lots!) : Math.max(1, Math.round(quantity / lotSize)));
   return {
@@ -450,13 +460,26 @@ export function subscribeUserAccount(
         const entryPrice = Number(x.entryPrice ?? 0);
         const side = x.side === 'SELL' ? 'SELL' : 'BUY';
         const quantity = Number(x.quantity ?? 1);
+        const initialQuantity = Number(x.initialQuantity ?? quantity);
+        const t1Hit = Boolean(x.t1Hit);
         const lotSize = Math.max(1, Number(x.lotSize ?? 1));
         const lots = Math.max(1, Number(x.lots ?? Math.max(1, Math.round(quantity / lotSize))));
         const instrumentType = normalizeInstrumentType(x.instrumentType);
-        const contractLabel = String(x.contractLabel ?? `${symbol} FUT`);
+        const contractLabel =
+          symbol === 'XAUUSD' && t1Hit && quantity < initialQuantity
+            ? `XAUUSD ${(quantity / 100).toFixed(2)} Lot (${quantity} oz)`
+            : (symbol === 'BTC-SPOT' || symbol === 'BTC-FUT' || symbol === 'ETH-SPOT' || symbol === 'ETH-FUT') &&
+                t1Hit &&
+                quantity < initialQuantity
+              ? `${symbol.replace('-', ' ')} (${quantity.toFixed(4)} ${symbol.startsWith('BTC') ? 'BTC' : 'ETH'})`
+              : String(x.contractLabel ?? `${symbol} FUT`);
         const expiry = String(x.expiry ?? '');
         const strike = Number(x.strike ?? 0);
-        const marginRequired = Number(x.marginRequired ?? entryPrice * quantity * 0.2);
+        const rawMargin = Number(x.marginRequired ?? entryPrice * initialQuantity * 0.2);
+        const marginRequired =
+          t1Hit && initialQuantity > 0 && quantity < initialQuantity
+            ? Math.round(rawMargin * (quantity / initialQuantity) * 100) / 100
+            : rawMargin;
         const entryBasis = Number(x.entryBasis ?? 0);
         const basePos: PaperPosition = {
           id: x.id ?? d.id,
@@ -465,13 +488,13 @@ export function subscribeUserAccount(
           sector: String(x.sector ?? 'General'),
           side,
           quantity,
-          initialQuantity: Number(x.initialQuantity ?? quantity),
+          initialQuantity,
           entryPrice,
           currentPrice: entryPrice,
           stopLoss: Number(x.stopLoss ?? entryPrice),
           target1: Number(x.target1 ?? entryPrice),
           target2: Number(x.target2 ?? entryPrice),
-          t1Hit: Boolean(x.t1Hit),
+          t1Hit,
           rFactorAtEntry: Number(x.rFactorAtEntry ?? 0),
           relVolumeAtEntry: Number(x.relVolumeAtEntry ?? 0),
           biasAtEntry: x.biasAtEntry ?? 'neutral',
@@ -723,7 +746,7 @@ export async function markPositionT1HitDoc(uid: string, pos: PaperPosition): Pro
   const path = `users/${uid}/positions/${id}`;
   try {
     await updateDoc(doc(db, 'users', uid, 'positions', id), {
-      quantity: Math.max(1, pos.quantity),
+      quantity: Math.max(0.0001, Math.round(pos.quantity * 10_000) / 10_000),
       lots: Math.max(1, pos.lots ?? 1),
       stopLoss: Math.max(0.01, pos.stopLoss),
       t1Hit: true,

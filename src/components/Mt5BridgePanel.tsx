@@ -583,7 +583,7 @@ export function Mt5BridgePanel({
                 onChange={(e) => void onUpdateSettings({ syncExits: e.target.checked })}
                 className="rounded border-slate-300 dark:border-slate-600 text-blue-600"
               />
-              Sync T1/BE/Exits
+              Sync T1/Cost/Exits
             </label>
           </div>
 
@@ -899,13 +899,13 @@ export function Mt5BridgePanel({
                               ticket: pos.ticket,
                               stopLoss: pos.openPrice,
                               target: pos.takeProfit > 0 ? pos.takeProfit : undefined,
-                              comment: 'PG_SL_BE',
+                              comment: 'PG_SL_COST',
                               source: 'manual',
                             })
                           }
                           className="px-2 py-1 text-[10.5px] font-semibold rounded border border-slate-300 dark:border-slate-700 hover:border-blue-500 hover:text-blue-600 dark:hover:text-blue-400"
                         >
-                          SL→BE
+                          SL→Cost
                         </button>
                         <button
                           type="button"

@@ -980,7 +980,7 @@ export function GoldAutoPilotPanel({
               Step 3 · Automated Gold Futures Setups ({rules.contract === 'MGC' ? 'Micro 10 oz' : 'Standard 100 oz'})
             </h3>
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              Pullback, Breakdown/Breakout, and Reclaim plans with auto-sized lots, structural SL, T1 (50% + BE trail), and T2.
+              Pullback, Breakdown/Breakout, and Reclaim plans with auto-sized lots, structural SL, T1 (50% + Cost SL), and T2.
             </p>
           </div>
           <span className="text-[11px] font-mono-num text-slate-500 dark:text-slate-400">
@@ -1237,7 +1237,7 @@ export function GoldAutoPilotPanel({
           </div>
           <div className="flex flex-wrap items-center gap-3">
             <span className="text-[11px] text-slate-500 dark:text-slate-400">
-              Step 4 · Live COMEX GC=F SL / T1 (50% + BE) / T2 &amp; Macro Flip Monitoring
+              Step 4 · Live COMEX GC=F SL / T1 (50% + Cost SL) / T2 &amp; Macro Flip Monitoring
             </span>
             {bookTab === 'journal' && (
               <button
@@ -1275,14 +1275,18 @@ export function GoldAutoPilotPanel({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                  {goldOpen.map((pos) => (
+                  {goldOpen.map((pos) => {
+                    const dispLots = Math.round((pos.quantity / Math.max(1, pos.lotSize ?? 10)) * 100) / 100;
+                    return (
                     <tr key={pos.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
                       <td className="py-2.5 px-3">
                         <div className="font-semibold text-slate-900 dark:text-slate-100">
                           {pos.contractLabel || 'MGC (10 oz)'}
                         </div>
                         <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                          {pos.t1Hit ? 'T1 hit · SL trailed to BE' : `Opened ${formatTimeShort(pos.openedAt)}`}
+                          {pos.t1Hit
+                            ? `T1 ${pos.realizedPnL >= 0 ? '+' : ''}${fmtUsd(pos.realizedPnL)} booked · SL @ Cost`
+                            : `Opened ${formatTimeShort(pos.openedAt)}`}
                           {pos.counterTrend ? ' · 0.5× Reclaim' : ''}
                         </div>
                       </td>
@@ -1296,7 +1300,7 @@ export function GoldAutoPilotPanel({
                         {pos.side} FUT
                       </td>
                       <td className="py-2.5 px-2.5 text-right font-mono-num whitespace-nowrap">
-                        {pos.lots ?? 1}L <span className="text-slate-500 dark:text-slate-400">({pos.quantity} oz)</span>
+                        {dispLots}L <span className="text-slate-500 dark:text-slate-400">({pos.quantity} oz)</span>
                       </td>
                       <td className="py-2.5 px-2.5 text-right font-mono-num">
                         ${pos.entryPrice.toFixed(2)}
@@ -1319,8 +1323,15 @@ export function GoldAutoPilotPanel({
                               : 'text-slate-500 dark:text-slate-400'
                         }`}
                       >
-                        {pos.unrealizedPnL >= 0 ? '+' : ''}
-                        {fmtUsd(pos.unrealizedPnL)}
+                        <div>
+                          {pos.unrealizedPnL >= 0 ? '+' : ''}
+                          {fmtUsd(pos.unrealizedPnL)}
+                        </div>
+                        {pos.t1Hit && pos.realizedPnL !== 0 && (
+                          <div className="text-[10px] font-medium text-emerald-600/80 dark:text-emerald-400/80">
+                            T1 {pos.realizedPnL >= 0 ? '+' : ''}{fmtUsd(pos.realizedPnL)}
+                          </div>
+                        )}
                       </td>
                       <td className="py-2.5 px-3 text-right">
                         <button
@@ -1332,7 +1343,8 @@ export function GoldAutoPilotPanel({
                         </button>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             )
@@ -1354,7 +1366,9 @@ export function GoldAutoPilotPanel({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                {goldClosed.map((t) => (
+                {goldClosed.map((t) => {
+                  const dispLots = Math.round((t.quantity / Math.max(1, t.lotSize ?? 10)) * 100) / 100;
+                  return (
                   <tr key={t.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
                     <td className="py-2.5 px-3 font-mono-num text-slate-500 dark:text-slate-400">
                       {formatTimeShort(t.closedAt)}
@@ -1372,7 +1386,7 @@ export function GoldAutoPilotPanel({
                       {t.side} FUT
                     </td>
                     <td className="py-2.5 px-2.5 text-right font-mono-num whitespace-nowrap">
-                      {t.lots ?? 1}L <span className="text-slate-500 dark:text-slate-400">({t.quantity} oz)</span>
+                      {dispLots}L <span className="text-slate-500 dark:text-slate-400">({t.quantity} oz)</span>
                     </td>
                     <td className="py-2.5 px-2.5 text-right font-mono-num whitespace-nowrap">
                       ${t.entryPrice.toFixed(2)} → ${t.exitPrice.toFixed(2)}
@@ -1393,7 +1407,8 @@ export function GoldAutoPilotPanel({
                       {EXIT_REASON_LABELS[t.exitReason]}
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           )}

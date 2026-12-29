@@ -674,7 +674,7 @@ export function resolveLivePositionPrice(
 
 /**
  * Updates live F&O P&L and automatically triggers Stop-Loss, lot-aware Target 1
- * (books 50% of lots if >= 2 lots; trails SL to BE if holding 1 lot), and Target 2 exits.
+ * (books 50% of lots when >= 2 lots and sets remaining SL to Cost), and Target 2 exits.
  */
 export function processPaperPositionsTick(
   openPositions: PaperPosition[],
@@ -688,7 +688,18 @@ export function processPaperPositionsTick(
   const events: PaperTickResult['events'] = [];
 
   for (const pos of openPositions) {
-    if (pos.sector === 'Gold Futures' || pos.symbol === 'GC=F' || pos.symbol === 'MGC' || pos.symbol === 'GC') {
+    if (
+      pos.sector === 'Gold Futures' ||
+      pos.sector === 'Crypto Spot' ||
+      pos.sector === 'Crypto Futures' ||
+      pos.symbol === 'GC=F' ||
+      pos.symbol === 'MGC' ||
+      pos.symbol === 'GC' ||
+      pos.symbol === 'BTC-SPOT' ||
+      pos.symbol === 'BTC-FUT' ||
+      pos.symbol === 'ETH-SPOT' ||
+      pos.symbol === 'ETH-FUT'
+    ) {
       nextOpen.push(pos);
       continue;
     }
@@ -733,7 +744,7 @@ export function processPaperPositionsTick(
         biasAtEntry: pos.biasAtEntry,
         openedAt: pos.openedAt,
         closedAt: nowMs,
-        note: pos.t1Hit ? 'Trailing BE stop hit after T1' : 'Stop-loss triggered',
+        note: pos.t1Hit ? 'Cost SL hit after T1' : 'Stop-loss triggered',
         instrumentType: pos.instrumentType ?? 'FUT',
         contractLabel: label,
         lotSize,
@@ -750,13 +761,106 @@ export function processPaperPositionsTick(
       continue;
     }
 
-    // 2. Check Target 2 (full exit)
+    // Compute splittable 50% T1 booking qty (multi-lot F&O or lotSize === 1)
+    const bookQty =
+      lotSize > 1
+        ? currentLots >= 2
+          ? Math.floor(currentLots / 2) * lotSize
+          : 0
+        : pos.quantity >= 2
+          ? Math.floor(pos.quantity / 2)
+          : 0;
+    const remainQty = pos.quantity - bookQty;
+    const remainLots = Math.max(1, Math.round(remainQty / lotSize));
+    const bookLots = lotSize > 1 ? Math.round(bookQty / lotSize) : bookQty;
+
+    // 2. Check Target 2 (if T1 wasn't hit yet and position is splittable, book 50% at T1 + 50% at T2)
     const t2Hit = isBuy ? price >= pos.target2 : price <= pos.target2;
     if (t2Hit) {
-      const exitPrice = round2(pos.target2);
-      const pnl = computeUnrealizedPnL(pos, exitPrice);
+      const exitPrice2 = round2(pos.target2);
+      if (!pos.t1Hit && bookQty > 0 && remainQty > 0) {
+        const exitPrice1 = round2(pos.target1);
+        const pnl1 = computeUnrealizedPnL(
+          { side: pos.side, entryPrice: pos.entryPrice, quantity: bookQty },
+          exitPrice1,
+        );
+        const pnlPct1 = round2(
+          ((isBuy ? exitPrice1 - pos.entryPrice : pos.entryPrice - exitPrice1) /
+            Math.max(pos.entryPrice, 0.01)) *
+            100,
+        );
+        const pnl2 = computeUnrealizedPnL(
+          { side: pos.side, entryPrice: pos.entryPrice, quantity: remainQty },
+          exitPrice2,
+        );
+        const pnlPct2 = round2(
+          ((isBuy ? exitPrice2 - pos.entryPrice : pos.entryPrice - exitPrice2) /
+            Math.max(pos.entryPrice, 0.01)) *
+            100,
+        );
+        newlyClosed.push(
+          {
+            id: `close-${pos.id}-t1-${nowMs}`,
+            symbol: pos.symbol,
+            market: pos.market,
+            sector: pos.sector,
+            side: pos.side,
+            quantity: bookQty,
+            entryPrice: pos.entryPrice,
+            exitPrice: exitPrice1,
+            pnl: pnl1,
+            pnlPct: pnlPct1,
+            exitReason: 'T1_HIT',
+            biasAtEntry: pos.biasAtEntry,
+            openedAt: pos.openedAt,
+            closedAt: nowMs,
+            note:
+              lotSize > 1
+                ? `Booked ${bookLots} lot(s) at T1 · SL at Cost`
+                : 'Partial 50% booked at T1 · SL at Cost',
+            instrumentType: pos.instrumentType ?? 'FUT',
+            contractLabel: label,
+            lotSize,
+            lots: bookLots,
+            expiry: pos.expiry ?? '',
+            strike: pos.strike ?? 0,
+          },
+          {
+            id: `close-${pos.id}-t2-${nowMs}`,
+            symbol: pos.symbol,
+            market: pos.market,
+            sector: pos.sector,
+            side: pos.side,
+            quantity: remainQty,
+            entryPrice: pos.entryPrice,
+            exitPrice: exitPrice2,
+            pnl: pnl2,
+            pnlPct: pnlPct2,
+            exitReason: 'T2_HIT',
+            biasAtEntry: pos.biasAtEntry,
+            openedAt: pos.openedAt,
+            closedAt: nowMs,
+            note: 'Target 2 achieved on remaining 50%',
+            instrumentType: pos.instrumentType ?? 'FUT',
+            contractLabel: label,
+            lotSize,
+            lots: remainLots,
+            expiry: pos.expiry ?? '',
+            strike: pos.strike ?? 0,
+          },
+        );
+        events.push({
+          symbol: pos.symbol,
+          market: pos.market,
+          reason: 'T2_HIT',
+          message: `Auto Exit (T1+T2) ${pos.side} ${label} · T1 ${formatPrice(exitPrice1, pos.market)} + T2 ${formatPrice(exitPrice2, pos.market)} (+${formatPrice(round2(pnl1 + pnl2), pos.market)})`,
+        });
+        continue;
+      }
+
+      const pnl = computeUnrealizedPnL(pos, exitPrice2);
       const pnlPct = round2(
-        ((isBuy ? exitPrice - pos.entryPrice : pos.entryPrice - exitPrice) /
+        ((isBuy ? exitPrice2 - pos.entryPrice : pos.entryPrice - exitPrice2) /
           Math.max(pos.entryPrice, 0.01)) *
           100,
       );
@@ -768,7 +872,7 @@ export function processPaperPositionsTick(
         side: pos.side,
         quantity: pos.quantity,
         entryPrice: pos.entryPrice,
-        exitPrice,
+        exitPrice: exitPrice2,
         pnl,
         pnlPct,
         exitReason: 'T2_HIT',
@@ -787,27 +891,15 @@ export function processPaperPositionsTick(
         symbol: pos.symbol,
         market: pos.market,
         reason: 'T2_HIT',
-        message: `Auto Exit (T2) ${pos.side} ${label} @ ${formatPrice(exitPrice, pos.market)} (+${formatPrice(pnl, pos.market)})`,
+        message: `Auto Exit (T2) ${pos.side} ${label} @ ${formatPrice(exitPrice2, pos.market)} (+${formatPrice(pnl, pos.market)})`,
       });
       continue;
     }
 
-    // 3. Check Target 1 (lot-aware partial booking + move SL to breakeven)
+    // 3. Check Target 1 (lot-aware partial booking + move SL to entry Cost)
     const t1Hit = !pos.t1Hit && (isBuy ? price >= pos.target1 : price <= pos.target1);
     if (t1Hit) {
       const exitPrice = round2(pos.target1);
-      // For multi-lot F&O positions (or lotSize === 1 legacy/US), book half; for 1 F&O lot, hold & trail SL to BE
-      const bookQty =
-        lotSize > 1
-          ? currentLots >= 2
-            ? Math.floor(currentLots / 2) * lotSize
-            : 0
-          : pos.quantity >= 2
-            ? Math.floor(pos.quantity / 2)
-            : 0;
-      const remainQty = pos.quantity - bookQty;
-      const remainLots = Math.max(1, Math.round(remainQty / lotSize));
-      const bookLots = lotSize > 1 ? Math.round(bookQty / lotSize) : bookQty;
       let partialPnl = 0;
 
       if (bookQty > 0) {
@@ -837,8 +929,8 @@ export function processPaperPositionsTick(
           closedAt: nowMs,
           note:
             lotSize > 1
-              ? `Booked ${bookLots} lot(s) at T1 · SL moved to breakeven`
-              : 'Partial 50% booked at T1 · SL moved to breakeven',
+              ? `Booked ${bookLots} lot(s) at T1 · SL at Cost`
+              : 'Partial 50% booked at T1 · SL at Cost',
           instrumentType: pos.instrumentType ?? 'FUT',
           contractLabel: label,
           lotSize,
@@ -848,12 +940,15 @@ export function processPaperPositionsTick(
         });
       }
 
+      const ratio = pos.quantity > 0 ? remainQty / pos.quantity : 0.5;
       const updated: PaperPosition = {
         ...pos,
         quantity: remainQty,
         lots: remainLots,
+        marginRequired:
+          pos.marginRequired !== undefined ? round2(pos.marginRequired * ratio) : undefined,
         currentPrice: price,
-        stopLoss: pos.entryPrice, // Move SL to breakeven
+        stopLoss: pos.entryPrice, // Keep remaining SL strictly at entry cost
         t1Hit: true,
         realizedPnL: round2(pos.realizedPnL + partialPnl),
         unrealizedPnL: computeUnrealizedPnL(
@@ -868,8 +963,8 @@ export function processPaperPositionsTick(
         reason: 'T1_HIT',
         message:
           bookQty > 0
-            ? `Target 1 Hit ${label} @ ${formatPrice(exitPrice, pos.market)} · SL trailed to BE`
-            : `Target 1 Hit ${label} · Holding 1 lot, SL trailed to BE`,
+            ? `Target 1 Hit ${label} @ ${formatPrice(exitPrice, pos.market)} · SL at Cost`
+            : `Target 1 Hit ${label} · Holding 1 lot, SL at Cost`,
       });
       continue;
     }

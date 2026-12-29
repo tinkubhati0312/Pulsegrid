@@ -2,7 +2,7 @@ export type MarketCode = 'NSE' | 'US';
 
 export type Timeframe = '1m' | '5m' | '15m' | '1H' | '1D';
 
-export type NavSection = 'screener' | 'autopilot' | 'pnl' | 'oi' | 'gold' | 'charts' | 'sectors' | 'alerts' | 'watchlist';
+export type NavSection = 'screener' | 'autopilot' | 'pnl' | 'oi' | 'gold' | 'crypto' | 'charts' | 'sectors' | 'alerts' | 'watchlist';
 
 export type ScannerPreset =
   | 'top5'
@@ -762,4 +762,68 @@ export interface XauUsdChartResponse {
   candles: Candle[];
   spot: XauUsdSpotQuote | null;
 }
+
+// ---------- BTC & ETH Spot & Futures Types ----------
+
+export type CryptoAssetSymbol = 'BTC' | 'ETH';
+export type CryptoInstrumentMode = 'SPOT' | 'FUT';
+
+export interface CryptoMarketTicker {
+  asset: CryptoAssetSymbol;
+  mode: CryptoInstrumentMode;
+  instId: string; // e.g. BTC-USDT, BTC-USDT-SWAP, ETH-USDT, ETH-USDT-SWAP
+  label: string;
+  price: number;
+  bid: number;
+  ask: number;
+  spread: number;
+  spreadBps: number;
+  open24h: number;
+  high24h: number;
+  low24h: number;
+  change: number;
+  changePct: number;
+  volume24h: number; // base asset coins
+  volume24hUsd: number;
+  fundingRatePct?: number; // Futures only (e.g. 0.0100 = 0.01%)
+  nextFundingTime?: number;
+  openInterestUsd?: number; // Futures only
+  basisUsd?: number; // Futures - Spot
+  basisPct?: number;
+  updatedAt: number;
+}
+
+export interface CryptoDeskResponse {
+  source: 'okx_crypto';
+  fetchedAt: number;
+  btcSpot: CryptoMarketTicker | null;
+  btcFutures: CryptoMarketTicker | null;
+  ethSpot: CryptoMarketTicker | null;
+  ethFutures: CryptoMarketTicker | null;
+  orderBooks: {
+    'BTC-SPOT': GoldOrderBook;
+    'BTC-FUT': GoldOrderBook;
+    'ETH-SPOT': GoldOrderBook;
+    'ETH-FUT': GoldOrderBook;
+  };
+  candles: {
+    'BTC-SPOT': GoldIntradayPoint[];
+    'BTC-FUT': GoldIntradayPoint[];
+    'ETH-SPOT': GoldIntradayPoint[];
+    'ETH-FUT': GoldIntradayPoint[];
+  };
+  partial: boolean;
+}
+
+export interface CryptoChartResponse {
+  asset: CryptoAssetSymbol;
+  mode: CryptoInstrumentMode;
+  instId: string;
+  timeframe: Timeframe;
+  source: 'okx_crypto';
+  fetchedAt: number;
+  candles: Candle[];
+  ticker: CryptoMarketTicker | null;
+}
+
 

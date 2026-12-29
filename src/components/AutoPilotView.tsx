@@ -21,6 +21,7 @@ import type {
   AutoTradeCandidate,
   AutoTradeRules,
   ClosedPaperTrade,
+  CryptoDeskResponse,
   GoldDeskResponse,
   GoldNewsResponse,
   GoldVenueCode,
@@ -34,6 +35,11 @@ import type {
   XauUsdResponse,
 } from '../types/market';
 import {
+  isCryptoPosition,
+  type CryptoAutoRules,
+  type CryptoTradePlan,
+} from '../utils/cryptoAutoTrader';
+import {
   isGoldFuturesPosition,
   type GoldAutoRules,
   type GoldTradePlan,
@@ -43,6 +49,7 @@ import {
   type XauUsdAutoRules,
   type XauUsdTradePlan,
 } from '../utils/xauusdAutoTrader';
+import { CryptoAutoPilotPanel } from './CryptoAutoPilotPanel';
 import { GoldAutoPilotPanel } from './GoldAutoPilotPanel';
 import { Mt5BridgePanel } from './Mt5BridgePanel';
 import { XauUsdAutoPilotPanel } from './XauUsdAutoPilotPanel';
@@ -73,7 +80,7 @@ interface AutoPilotViewProps {
   oiSummaryBySymbol?: Map<string, OISummaryItem>;
   onOpenOI?: (symbol: string) => void;
   onOpenPnL?: () => void;
-  initialDesk?: 'equities' | 'gold' | 'xauusd' | 'mt5';
+  initialDesk?: 'equities' | 'gold' | 'xauusd' | 'crypto' | 'mt5';
   goldDesk?: GoldDeskResponse | null;
   goldNews?: GoldNewsResponse | null;
   goldRules?: GoldAutoRules;
@@ -89,6 +96,12 @@ interface AutoPilotViewProps {
   onUpdateXauRules?: (patch: Partial<XauUsdAutoRules>) => void;
   onExecuteXauPlan?: (plan: XauUsdTradePlan) => void;
   onResetXauPaper?: () => void;
+  cryptoData?: CryptoDeskResponse | null;
+  cryptoRules?: CryptoAutoRules;
+  onUpdateCryptoRules?: (patch: Partial<CryptoAutoRules>) => void;
+  onExecuteCryptoPlan?: (plan: CryptoTradePlan) => void;
+  onResetCryptoPaper?: () => void;
+  onOpenCryptoDesk?: () => void;
   mt5Status?: Mt5StatusResponse | null;
   mt5Loading?: boolean;
   mt5Error?: string | null;
@@ -139,6 +152,12 @@ export function AutoPilotView({
   onUpdateXauRules,
   onExecuteXauPlan,
   onResetXauPaper,
+  cryptoData = null,
+  cryptoRules,
+  onUpdateCryptoRules,
+  onExecuteCryptoPlan,
+  onResetCryptoPaper,
+  onOpenCryptoDesk,
   mt5Status = null,
   mt5Loading = false,
   mt5Error = null,
@@ -149,7 +168,7 @@ export function AutoPilotView({
   onClearMt5DryRun,
   onKillSwitchMt5,
 }: AutoPilotViewProps) {
-  const [deskTab, setDeskTab] = useState<'equities' | 'gold' | 'xauusd' | 'mt5'>(initialDesk);
+  const [deskTab, setDeskTab] = useState<'equities' | 'gold' | 'xauusd' | 'crypto' | 'mt5'>(initialDesk);
   const [setupFilter, setSetupFilter] = useState<'top5' | 'qualified' | 'all'>('top5');
   const [showSettings, setShowSettings] = useState(false);
   const [copiedSymbol, setCopiedSymbol] = useState<string | null>(null);
@@ -157,11 +176,17 @@ export function AutoPilotView({
 
   const dayKey = getTodayKey();
   const equityOpenPositions = useMemo(
-    () => openPositions.filter((p) => !isGoldFuturesPosition(p) && !isXauUsdPosition(p)),
+    () =>
+      openPositions.filter(
+        (p) => !isGoldFuturesPosition(p) && !isXauUsdPosition(p) && !isCryptoPosition(p),
+      ),
     [openPositions],
   );
   const equityClosedTrades = useMemo(
-    () => closedTrades.filter((t) => !isGoldFuturesPosition(t) && !isXauUsdPosition(t)),
+    () =>
+      closedTrades.filter(
+        (t) => !isGoldFuturesPosition(t) && !isXauUsdPosition(t) && !isCryptoPosition(t),
+      ),
     [closedTrades],
   );
   const goldOpenCount = useMemo(
@@ -170,6 +195,10 @@ export function AutoPilotView({
   );
   const xauOpenCount = useMemo(
     () => openPositions.filter(isXauUsdPosition).length,
+    [openPositions],
+  );
+  const cryptoOpenCount = useMemo(
+    () => openPositions.filter(isCryptoPosition).length,
     [openPositions],
   );
   const marketOpen = useMemo(
@@ -253,11 +282,14 @@ export function AutoPilotView({
   const showXauSwitcher = Boolean(
     xauRules && onUpdateXauRules && onExecuteXauPlan && onResetXauPaper && onXauVenueChange,
   );
+  const showCryptoSwitcher = Boolean(
+    cryptoRules && onUpdateCryptoRules && onExecuteCryptoPlan && onResetCryptoPaper,
+  );
 
   return (
     <div className="space-y-5">
-      {/* Top Engine Switcher: Equities F&O vs Gold Futures (GC/MGC) vs XAUUSD Spot */}
-      {(showGoldSwitcher || showXauSwitcher) && (
+      {/* Top Engine Switcher: Equities F&O vs Gold Futures vs XAUUSD Spot vs BTC/ETH */}
+      {(showGoldSwitcher || showXauSwitcher || showCryptoSwitcher) && (
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div
             role="tablist"
@@ -329,6 +361,32 @@ export function AutoPilotView({
                 )}
               </button>
             )}
+            {showCryptoSwitcher && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={deskTab === 'crypto'}
+                onClick={() => setDeskTab('crypto')}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded font-semibold transition-colors whitespace-nowrap ${
+                  deskTab === 'crypto'
+                    ? 'bg-white dark:bg-slate-900 text-amber-600 dark:text-amber-400 shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                }`}
+              >
+                <span>BTC / ETH</span>
+                {(cryptoRules?.enabled || cryptoOpenCount > 0) && (
+                  <span
+                    className={`font-mono-num text-[10px] font-bold ${
+                      cryptoRules?.enabled
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : 'text-amber-600 dark:text-amber-400'
+                    }`}
+                  >
+                    {cryptoOpenCount > 0 ? cryptoOpenCount : 'ON'}
+                  </span>
+                )}
+              </button>
+            )}
             {onUpdateMt5Settings && onPunchMt5 && onCancelMt5Order && onKillSwitchMt5 && onRefreshMt5 && (
               <button
                 type="button"
@@ -367,6 +425,16 @@ export function AutoPilotView({
             <span className="text-[11px] font-mono-num text-slate-500 dark:text-slate-400">
               XAU/USD Spot · <strong className="text-amber-600 dark:text-amber-400">${xauData.spot.price.toFixed(2)}</strong>
               <span className="ml-2 text-slate-400">Spread ${xauData.spot.spread.toFixed(2)}</span>
+            </span>
+          )}
+          {deskTab === 'crypto' && cryptoData?.btcFutures && (
+            <span className="text-[11px] font-mono-num text-slate-500 dark:text-slate-400">
+              BTC Perp <strong className="text-amber-600 dark:text-amber-400">${cryptoData.btcFutures.price.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+              {cryptoData.ethFutures && (
+                <span className="ml-2 text-slate-400">
+                  ETH ${cryptoData.ethFutures.price.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                </span>
+              )}
             </span>
           )}
           {deskTab === 'mt5' && mt5Status && (
@@ -414,6 +482,19 @@ export function AutoPilotView({
           mt5Status={mt5Status}
           onPunchMt5={onPunchMt5}
           onOpenMt5Tab={() => setDeskTab('mt5')}
+        />
+      ) : showCryptoSwitcher && deskTab === 'crypto' && cryptoRules && onUpdateCryptoRules && onExecuteCryptoPlan && onResetCryptoPaper ? (
+        <CryptoAutoPilotPanel
+          desk={cryptoData}
+          rules={cryptoRules}
+          isDark={isDark}
+          openPositions={openPositions}
+          closedTrades={closedTrades}
+          onUpdateRules={onUpdateCryptoRules}
+          onExecutePlan={onExecuteCryptoPlan}
+          onClosePosition={onClosePosition}
+          onResetCryptoPaper={onResetCryptoPaper}
+          onOpenCryptoDesk={onOpenCryptoDesk}
         />
       ) : deskTab === 'mt5' && onUpdateMt5Settings && onPunchMt5 && onCancelMt5Order && onKillSwitchMt5 && onRefreshMt5 ? (
         <Mt5BridgePanel
@@ -1212,7 +1293,7 @@ export function AutoPilotView({
             </button>
           </div>
           <span className="text-[11px] text-slate-500 dark:text-slate-400">
-            Step 4 · Live SL / T1 (50% + BE) / T2 Monitoring
+            Step 4 · Live SL / T1 (50% + Cost SL) / T2 Monitoring
           </span>
         </div>
 
@@ -1241,7 +1322,8 @@ export function AutoPilotView({
                   {marketOpen.map((pos) => {
                     const inst = pos.instrumentType ?? 'FUT';
                     const tag = inst === 'OPT_CE' ? 'CE' : inst === 'OPT_PE' ? 'PE' : 'FUT';
-                    const lots = pos.lots ?? Math.max(1, Math.round(pos.quantity / Math.max(1, pos.lotSize ?? 1)));
+                    const lotSz = Math.max(1, pos.lotSize ?? 1);
+                    const lots = lotSz > 1 ? Math.round((pos.quantity / lotSz) * 100) / 100 : (pos.lots ?? Math.max(1, Math.round(pos.quantity)));
                     return (
                     <tr key={pos.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
                       <td className="py-2.5 px-3">
@@ -1249,7 +1331,9 @@ export function AutoPilotView({
                           {pos.contractLabel || `${pos.symbol} FUT`}
                         </div>
                         <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                          {pos.t1Hit ? 'T1 hit · SL trailed to BE' : `Opened ${formatTimeShort(pos.openedAt)}`}
+                          {pos.t1Hit
+                            ? `T1 ${pos.realizedPnL >= 0 ? '+' : ''}${formatPrice(pos.realizedPnL, market)} booked · SL @ Cost`
+                            : `Opened ${formatTimeShort(pos.openedAt)}`}
                           {pos.marginRequired ? ` · Mgn ${formatPrice(pos.marginRequired, market)}` : ''}
                         </div>
                       </td>
@@ -1286,8 +1370,15 @@ export function AutoPilotView({
                               : 'text-slate-500 dark:text-slate-400'
                         }`}
                       >
-                        {pos.unrealizedPnL >= 0 ? '+' : ''}
-                        {formatPrice(pos.unrealizedPnL, market)}
+                        <div>
+                          {pos.unrealizedPnL >= 0 ? '+' : ''}
+                          {formatPrice(pos.unrealizedPnL, market)}
+                        </div>
+                        {pos.t1Hit && pos.realizedPnL !== 0 && (
+                          <div className="text-[10px] font-medium text-emerald-600/80 dark:text-emerald-400/80">
+                            T1 {pos.realizedPnL >= 0 ? '+' : ''}{formatPrice(pos.realizedPnL, market)}
+                          </div>
+                        )}
                       </td>
                       <td className="py-2.5 px-3 text-right">
                         <button
@@ -1325,7 +1416,8 @@ export function AutoPilotView({
                 {marketClosed.map((t) => {
                   const inst = t.instrumentType ?? 'FUT';
                   const tag = inst === 'OPT_CE' ? 'CE' : inst === 'OPT_PE' ? 'PE' : 'FUT';
-                  const lots = t.lots ?? Math.max(1, Math.round(t.quantity / Math.max(1, t.lotSize ?? 1)));
+                  const lotSz = Math.max(1, t.lotSize ?? 1);
+                  const lots = lotSz > 1 ? Math.round((t.quantity / lotSz) * 100) / 100 : (t.lots ?? Math.max(1, Math.round(t.quantity)));
                   return (
                   <tr key={t.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
                     <td className="py-2.5 px-3 font-mono-num text-slate-500 dark:text-slate-400">

@@ -284,3 +284,118 @@ test('processXauUsdPaperTick handles T1 partial + BE trail, T2, SL, DOM flip, an
   assert.ok(lines[0].startsWith('Closed At,Opened At,Volume,Side'));
   assert.ok(lines[1].includes('"T1 partial, BE trail"'));
 });
+
+test('processXauUsdPaperTick cuts exact 50% quantity on 1-unit 0.10L & 0.01L TP1 and splits T1+T2 spikes', () => {
+  const data = makeXauData({ price: 3556.0, dayLow: 3556.0, score: -30, dom: 'bear' });
+  const evalRes = evaluateXauUsdAutoPilot(
+    data,
+    EMPTY_NEWS,
+    { ...DEFAULT_XAU_AUTO_RULES, capital: 50_000, riskPerTradePct: 1.0, lotCode: '0.10' },
+    1_700_000_000_000,
+  );
+  const brPlan = evalRes.plans.find((p) => p.kind === 'BREAKOUT')!;
+
+  // 1) Single-unit 0.10L (10 oz, lots = 1): TP1 must cut 5 oz, keep 5 oz open with SL @ BE, halve margin
+  const single10oz = {
+    ...createXauUsdPositionFromPlan(brPlan, 'bearish', 1_700_000_000_000),
+    lots: 1,
+    quantity: 10,
+    initialQuantity: 10,
+    marginRequired: 500,
+  };
+  const t1Res = processXauUsdPaperTick(
+    [single10oz],
+    single10oz.target1 - 0.5,
+    () => false,
+    () => false,
+    DEFAULT_XAU_AUTO_RULES,
+    1_700_000_060_000,
+  );
+  assert.equal(t1Res.closedTrades.length, 1);
+  assert.equal(t1Res.closedTrades[0].exitReason, 'T1_HIT');
+  assert.equal(t1Res.closedTrades[0].quantity, 5);
+  assert.equal(t1Res.closedTrades[0].contractLabel, 'XAUUSD 0.05 Lot (5 oz)');
+
+  assert.equal(t1Res.openPositions.length, 1);
+  assert.equal(t1Res.openPositions[0].t1Hit, true);
+  assert.equal(t1Res.openPositions[0].quantity, 5);
+  assert.equal(t1Res.openPositions[0].stopLoss, single10oz.entryPrice);
+  assert.equal(t1Res.openPositions[0].marginRequired, 250);
+  assert.equal(t1Res.openPositions[0].contractLabel, 'XAUUSD 0.05 Lot (5 oz)');
+  assert.equal(t1Res.openPositions[0].realizedPnL, t1Res.closedTrades[0].pnl);
+
+  // If price reverses to trailed BE SL, remaining 5 oz closes at $0 -> total realized P&L = T1 booked P&L (> 0)
+  const beRes = processXauUsdPaperTick(
+    t1Res.openPositions,
+    single10oz.entryPrice + 0.5,
+    () => false,
+    () => false,
+    DEFAULT_XAU_AUTO_RULES,
+    1_700_000_120_000,
+  );
+  assert.equal(beRes.openPositions.length, 0);
+  assert.equal(beRes.closedTrades[0].exitReason, 'SL_HIT');
+  assert.equal(beRes.closedTrades[0].quantity, 5);
+  assert.equal(beRes.closedTrades[0].pnl, 0);
+  const totalBeStats = computeXauUsdDailyStats(
+    [],
+    [t1Res.closedTrades[0], beRes.closedTrades[0]],
+    new Date(1_700_000_120_000).toISOString().slice(0, 10),
+  );
+  assert.equal(totalBeStats.realized, t1Res.closedTrades[0].pnl);
+  assert.ok(totalBeStats.realized > 0);
+
+  // If remaining 5 oz runs to T2 -> total P&L = 50% @ T1 + 50% @ T2
+  const t2Res = processXauUsdPaperTick(
+    t1Res.openPositions,
+    single10oz.target2 - 0.5,
+    () => false,
+    () => false,
+    DEFAULT_XAU_AUTO_RULES,
+    1_700_000_120_000,
+  );
+  assert.equal(t2Res.openPositions.length, 0);
+  assert.equal(t2Res.closedTrades[0].exitReason, 'T2_HIT');
+  assert.equal(t2Res.closedTrades[0].quantity, 5);
+  assert.equal(t2Res.closedTrades[0].contractLabel, 'XAUUSD 0.05 Lot (5 oz)');
+
+  // 2) Micro 0.01L (1 oz): TP1 cuts 0.5 oz, keeps 0.5 oz open
+  const micro1oz = {
+    ...single10oz,
+    id: 'xau-micro-1oz',
+    quantity: 1,
+    initialQuantity: 1,
+    lots: 1,
+    contractLabel: 'XAUUSD 0.01 Lot (1 oz)',
+  };
+  const microT1 = processXauUsdPaperTick(
+    [micro1oz],
+    micro1oz.target1 - 0.5,
+    () => false,
+    () => false,
+    DEFAULT_XAU_AUTO_RULES,
+    1_700_000_060_000,
+  );
+  assert.equal(microT1.closedTrades[0].quantity, 0.5);
+  assert.equal(microT1.openPositions[0].quantity, 0.5);
+  assert.equal(microT1.openPositions[0].stopLoss, micro1oz.entryPrice);
+
+  // 3) Single-tick gap past T2 without prior T1 still splits 50% at T1 and 50% at T2
+  const spikeRes = processXauUsdPaperTick(
+    [single10oz],
+    single10oz.target2 - 1,
+    () => false,
+    () => false,
+    DEFAULT_XAU_AUTO_RULES,
+    1_700_000_060_000,
+  );
+  assert.equal(spikeRes.openPositions.length, 0);
+  assert.equal(spikeRes.closedTrades.length, 2);
+  assert.equal(spikeRes.closedTrades[0].exitReason, 'T1_HIT');
+  assert.equal(spikeRes.closedTrades[0].quantity, 5);
+  assert.equal(spikeRes.closedTrades[0].exitPrice, single10oz.target1);
+  assert.equal(spikeRes.closedTrades[1].exitReason, 'T2_HIT');
+  assert.equal(spikeRes.closedTrades[1].quantity, 5);
+  assert.equal(spikeRes.closedTrades[1].exitPrice, single10oz.target2);
+});
+

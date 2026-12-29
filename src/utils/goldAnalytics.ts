@@ -49,16 +49,18 @@ export interface RawBookTuple {
 }
 
 /**
- * Builds a normalized Gold DOM order book (5 or 10 layers) with cumulative depth, spread, and pressure.
+ * Builds a normalized DOM order book (5 or 10 layers) with cumulative depth, spread, and pressure
+ * for any venue/pair metadata.
  */
-export function buildGoldOrderBook(
+export function buildOrderBookWithMeta(
   venue: GoldVenueCode,
+  venueName: string,
+  pairLabel: string,
   rawBids: RawBookTuple[],
   rawAsks: RawBookTuple[],
   nowMs = Date.now(),
   maxLevels = 5,
 ): GoldOrderBook {
-  const meta = GOLD_VENUE_META[venue];
   const limit = Math.max(1, Math.min(20, Math.round(maxLevels)));
 
   const sortedBids = rawBids
@@ -111,8 +113,8 @@ export function buildGoldOrderBook(
 
   return {
     venue,
-    venueName: meta.name,
-    pairLabel: meta.pairLabel,
+    venueName,
+    pairLabel,
     fetchedAt: nowMs,
     midPrice,
     spread,
@@ -127,6 +129,28 @@ export function buildGoldOrderBook(
     bids,
     asks,
   };
+}
+
+/**
+ * Builds a normalized Gold DOM order book (5 or 10 layers) with cumulative depth, spread, and pressure.
+ */
+export function buildGoldOrderBook(
+  venue: GoldVenueCode,
+  rawBids: RawBookTuple[],
+  rawAsks: RawBookTuple[],
+  nowMs = Date.now(),
+  maxLevels = 5,
+): GoldOrderBook {
+  const meta = GOLD_VENUE_META[venue];
+  return buildOrderBookWithMeta(
+    venue,
+    meta.name,
+    meta.pairLabel,
+    rawBids,
+    rawAsks,
+    nowMs,
+    maxLevels,
+  );
 }
 
 export function classifyGoldNewsCategory(title: string): Exclude<GoldNewsCategory, 'ALL'> {
