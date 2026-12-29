@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Calculator,
   Check,
   CheckCircle2,
   ClipboardCopy,
@@ -11,6 +12,7 @@ import {
   Send,
   ShieldCheck,
   Square,
+  Trash2,
   XCircle,
 } from 'lucide-react';
 import type {
@@ -21,6 +23,12 @@ import type {
   Mt5StatusResponse,
 } from '../types/market';
 import { formatTimeShort } from '../utils/indicators';
+import {
+  calculateMt5RiskLots,
+  computeMt5LedgerStats,
+  estimateMt5XauMargin,
+  exportMt5OrdersCsv,
+} from '../utils/mt5Risk';
 
 interface Mt5BridgePanelProps {
   status: Mt5StatusResponse | null;
@@ -32,6 +40,7 @@ interface Mt5BridgePanelProps {
   onUpdateSettings: (patch: Partial<Mt5Settings>) => Promise<void>;
   onPunchOrder: (input: Mt5CreateOrderInput) => Promise<{ ok: boolean; error?: string }>;
   onCancelOrder: (orderId: string) => Promise<void>;
+  onClearDryRun?: () => Promise<number>;
   onKillSwitch: (active: boolean, closeAll: boolean) => Promise<void>;
 }
 
@@ -60,12 +69,15 @@ export function Mt5BridgePanel({
   onUpdateSettings,
   onPunchOrder,
   onCancelOrder,
+  onClearDryRun,
   onKillSwitch,
 }: Mt5BridgePanelProps) {
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [saving, setSaving] = useState(false);
   const [actionFeedback, setActionFeedback] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
   const [confirmKillCloseAll, setConfirmKillCloseAll] = useState(false);
+  const [ledgerFilter, setLedgerFilter] = useState<'ALL' | 'FILLED' | 'QUEUED' | 'DRY_RUN' | 'REJECTED'>('ALL');
+  const [clearingDryRun, setClearingDryRun] = useState(false);
 
   // Local controlled draft for non-secret settings
   const settings = status?.settings;
@@ -77,11 +89,13 @@ export function Mt5BridgePanel({
   const [magicNumber, setMagicNumber] = useState(String(settings?.magicNumber ?? 20261229));
   const [maxSpreadUsd, setMaxSpreadUsd] = useState(String(settings?.maxSpreadUsd ?? 1.5));
 
-  // Manual test ticket state
+  // Manual test ticket & risk-lot calculator state
   const [testSide, setTestSide] = useState<'BUY' | 'SELL'>('BUY');
   const [testLots, setTestLots] = useState(String(settings?.defaultLots ?? 0.01));
   const [testSlOffset, setTestSlOffset] = useState('8');
   const [testTpOffset, setTestTpOffset] = useState('16');
+  const [calcRiskPct, setCalcRiskPct] = useState('1');
+  const [calcCustomEquity, setCalcCustomEquity] = useState('10000');
   const [punching, setPunching] = useState(false);
 
   useEffect(() => {
@@ -105,6 +119,79 @@ export function Mt5BridgePanel({
 
   const appOrigin =
     typeof window !== 'undefined' ? window.location.origin : 'https://your-app-url';
+
+  const ledgerStats = useMemo(
+    () => computeMt5LedgerStats(status?.orders ?? []),
+    [status?.orders],
+  );
+  const filteredOrders = useMemo(() => {
+    const list = status?.orders ?? [];
+    if (ledgerFilter === 'ALL') return list;
+    if (ledgerFilter === 'QUEUED') return list.filter((o) => o.status === 'QUEUED' || o.status === 'SENT');
+    return list.filter((o) => o.status === ledgerFilter);
+  }, [status?.orders, ledgerFilter]);
+
+  const effectiveEquity =
+    status?.account && status.account.equity > 0
+      ? status.account.equity
+      : Math.max(100, Number(calcCustomEquity) || 10000);
+  const effectiveLeverage =
+    status?.account && status.account.leverage > 0 ? status.account.leverage : 100;
+  const lotCalc = useMemo(
+    () =>
+      calculateMt5RiskLots({
+        equity: effectiveEquity,
+        riskPct: Math.max(0.1, Number(calcRiskPct) || 1),
+        slDistanceUsd: Math.max(0.5, Number(testSlOffset) || 8),
+        maxLots: Math.max(0.01, Number(maxLots) || settings?.maxLots || 0.1),
+      }),
+    [effectiveEquity, calcRiskPct, testSlOffset, maxLots, settings?.maxLots],
+  );
+  const estMarginUsd = useMemo(
+    () =>
+      estimateMt5XauMargin({
+        lots: Math.max(0.01, Number(testLots) || 0.01),
+        price: liveXauPrice > 0 ? liveXauPrice : 3000,
+        leverage: effectiveLeverage,
+      }),
+    [testLots, liveXauPrice, effectiveLeverage],
+  );
+  const estTicketRiskUsd = Number(
+    (Math.max(0.01, Number(testLots) || 0.01) * 100 * Math.max(0.5, Number(testSlOffset) || 8)).toFixed(2),
+  );
+
+  const handleExportCsv = () => {
+    const list = status?.orders ?? [];
+    if (list.length === 0) return;
+    const csv = exportMt5OrdersCsv(list);
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `pulsegrid-mt5-ledger-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleClearDryRun = async () => {
+    if (!onClearDryRun) return;
+    setClearingDryRun(true);
+    setActionFeedback(null);
+    try {
+      const removed = await onClearDryRun();
+      setActionFeedback({
+        tone: 'ok',
+        text:
+          removed > 0
+            ? `Cleared ${removed} Dry-Run / Cancelled row${removed === 1 ? '' : 's'}. Real broker fills preserved.`
+            : 'No Dry-Run or Cancelled entries to clear.',
+      });
+    } catch {
+      setActionFeedback({ tone: 'err', text: 'Unable to clear Dry-Run ledger entries.' });
+    } finally {
+      setClearingDryRun(false);
+    }
+  };
 
   const handleCopyOrigin = async () => {
     try {
@@ -671,6 +758,59 @@ export function Mt5BridgePanel({
             </label>
           </div>
 
+          {/* Risk-% → MT5 Lot Auto-Sizer */}
+          <div className="p-2.5 rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+              <span className="inline-flex items-center gap-1 font-semibold text-slate-700 dark:text-slate-200">
+                <Calculator className="w-3.5 h-3.5 text-blue-500" aria-hidden="true" />
+                Risk-% Auto-Lot ({account ? 'Live MT5 Equity' : 'Sample Equity'})
+              </span>
+              <button
+                type="button"
+                onClick={() => setTestLots(lotCalc.lots.toFixed(2))}
+                className="px-2 py-0.5 rounded font-semibold text-blue-600 dark:text-blue-400 border border-blue-500/40 hover:bg-blue-500/10 whitespace-nowrap"
+              >
+                Use {lotCalc.lots.toFixed(2)} lots
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              {!account && (
+                <label className="space-y-0.5 text-[10.5px] text-slate-500 dark:text-slate-400">
+                  <span className="block">Equity ($)</span>
+                  <input
+                    type="number"
+                    min={100}
+                    step={500}
+                    value={calcCustomEquity}
+                    onChange={(e) => setCalcCustomEquity(e.target.value)}
+                    className="w-full px-2 py-1 text-[11px] font-mono-num rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                  />
+                </label>
+              )}
+              <label className={`space-y-0.5 text-[10.5px] text-slate-500 dark:text-slate-400 ${account ? 'col-span-2' : ''}`}>
+                <span className="block">Risk / Trade (%)</span>
+                <input
+                  type="number"
+                  min={0.1}
+                  max={5}
+                  step={0.25}
+                  value={calcRiskPct}
+                  onChange={(e) => setCalcRiskPct(e.target.value)}
+                  className="w-full px-2 py-1 text-[11px] font-mono-num rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                />
+              </label>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px] font-mono-num text-slate-500 dark:text-slate-400">
+              <span>
+                Est. Risk <strong className="text-rose-600 dark:text-rose-400">${estTicketRiskUsd.toFixed(2)}</strong>
+                {lotCalc.cappedByMaxLots ? ' · cap hit' : ''}
+              </span>
+              <span>
+                Est. Margin <strong className="text-slate-700 dark:text-slate-200">${estMarginUsd.toFixed(2)}</strong> (1:{effectiveLeverage})
+              </span>
+            </div>
+          </div>
+
           <button
             type="button"
             onClick={() => void handleTestPunch()}
@@ -732,22 +872,57 @@ export function Mt5BridgePanel({
                     <td className={`py-2 px-2.5 text-right font-mono-num font-bold ${pos.profit >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
                       {pos.profit >= 0 ? '+' : ''}{pos.profit.toFixed(2)}
                     </td>
-                    <td className="py-2 px-3 text-right">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void onPunchOrder({
-                            action: 'CLOSE',
-                            symbol: pos.symbol,
-                            ticket: pos.ticket,
-                            comment: 'PG_MANUAL_CLOSE',
-                            source: 'manual',
-                          })
-                        }
-                        className="px-2.5 py-1 text-[11px] font-semibold rounded border border-slate-300 dark:border-slate-700 hover:border-rose-500 hover:text-rose-600 dark:hover:text-rose-400"
-                      >
-                        Close
-                      </button>
+                    <td className="py-2 px-3 text-right whitespace-nowrap">
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void onPunchOrder({
+                              action: 'PARTIAL_CLOSE',
+                              symbol: pos.symbol,
+                              ticket: pos.ticket,
+                              closeFraction: 0.5,
+                              comment: 'PG_PARTIAL_50',
+                              source: 'manual',
+                            })
+                          }
+                          className="px-2 py-1 text-[10.5px] font-semibold rounded border border-slate-300 dark:border-slate-700 hover:border-amber-500 hover:text-amber-600 dark:hover:text-amber-400"
+                        >
+                          50%
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void onPunchOrder({
+                              action: 'MODIFY_SL',
+                              symbol: pos.symbol,
+                              ticket: pos.ticket,
+                              stopLoss: pos.openPrice,
+                              target: pos.takeProfit > 0 ? pos.takeProfit : undefined,
+                              comment: 'PG_SL_BE',
+                              source: 'manual',
+                            })
+                          }
+                          className="px-2 py-1 text-[10.5px] font-semibold rounded border border-slate-300 dark:border-slate-700 hover:border-blue-500 hover:text-blue-600 dark:hover:text-blue-400"
+                        >
+                          SL→BE
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void onPunchOrder({
+                              action: 'CLOSE',
+                              symbol: pos.symbol,
+                              ticket: pos.ticket,
+                              comment: 'PG_MANUAL_CLOSE',
+                              source: 'manual',
+                            })
+                          }
+                          className="px-2.5 py-1 text-[10.5px] font-semibold rounded border border-slate-300 dark:border-slate-700 hover:border-rose-500 hover:text-rose-600 dark:hover:text-rose-400"
+                        >
+                          Close
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -759,18 +934,63 @@ export function Mt5BridgePanel({
 
       {/* Execution Ledger */}
       <section className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] overflow-hidden">
-        <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-            Execution Ledger ({status?.orders.length ?? 0})
-          </h3>
-          <span className="text-[11px] text-slate-500 dark:text-slate-400">
-            Dry-Run previews vs real MT5 EA / MetaApi fills
-          </span>
+        <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              Execution Ledger ({ledgerStats.total})
+            </h3>
+            <span className="text-[11px] font-mono-num text-slate-500 dark:text-slate-400">
+              Filled <strong className="text-emerald-600 dark:text-emerald-400">{ledgerStats.filled}</strong> · Dry-Run <strong>{ledgerStats.dryRun}</strong> · Rejected <strong className="text-rose-600 dark:text-rose-400">{ledgerStats.rejected}</strong>
+              {ledgerStats.filled + ledgerStats.rejected > 0 ? ` · ${ledgerStats.fillRatePct}% fill rate` : ''}
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex items-center p-0.5 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px]">
+              {(['ALL', 'FILLED', 'QUEUED', 'DRY_RUN', 'REJECTED'] as const).map((f) => (
+                <button
+                  key={f}
+                  type="button"
+                  onClick={() => setLedgerFilter(f)}
+                  className={`px-2 py-0.5 rounded font-medium whitespace-nowrap ${
+                    ledgerFilter === f
+                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
+                      : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                  }`}
+                >
+                  {f === 'DRY_RUN' ? 'Dry-Run' : f.charAt(0) + f.slice(1).toLowerCase()}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={handleExportCsv}
+              disabled={!status || status.orders.length === 0}
+              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-blue-500 disabled:opacity-40 whitespace-nowrap"
+            >
+              <Download className="w-3 h-3" aria-hidden="true" />
+              CSV
+            </button>
+            {onClearDryRun && (
+              <button
+                type="button"
+                onClick={() => void handleClearDryRun()}
+                disabled={clearingDryRun || ledgerStats.dryRun + ledgerStats.cancelled === 0}
+                title="Clears only Dry-Run and Cancelled entries (keeps real broker fills)"
+                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-amber-500 disabled:opacity-40 whitespace-nowrap"
+              >
+                <Trash2 className="w-3 h-3" aria-hidden="true" />
+                Clear Dry-Run
+              </button>
+            )}
+          </div>
         </div>
         <div className="overflow-x-auto grid-scroll">
-          {!status || status.orders.length === 0 ? (
+          {filteredOrders.length === 0 ? (
             <div className="px-4 py-8 text-center text-xs text-slate-500 dark:text-slate-400">
-              No MT5 commands logged yet. Use the Quick Punch Ticket above or click <strong>Punch MT5</strong> on a XAUUSD Auto-Pilot setup.
+              {status && status.orders.length > 0
+                ? 'No commands match this status filter.'
+                : <>No MT5 commands logged yet. Use the Quick Punch Ticket above or click <strong>MT5</strong> on a XAUUSD or Gold Futures setup.</>}
             </div>
           ) : (
             <table className="w-full min-w-[880px] text-left border-collapse text-xs">
@@ -789,7 +1009,7 @@ export function Mt5BridgePanel({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                {status.orders.map((ord) => (
+                {filteredOrders.map((ord) => (
                   <tr key={ord.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
                     <td className="py-2.5 px-3 font-mono-num text-slate-500 dark:text-slate-400 whitespace-nowrap">
                       {formatTimeShort(ord.createdAt)}

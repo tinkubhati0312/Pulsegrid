@@ -1500,6 +1500,28 @@ export default function App() {
     }
   }, []);
 
+  const handleClearMt5DryRun = useCallback(async (): Promise<number> => {
+    const activeUser = userRef.current;
+    if (!activeUser) return 0;
+    const idToken = await activeUser.getIdToken();
+    const resp = await fetch('/api/mt5/orders/clear-dry-run', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${idToken}` },
+    });
+    if (!resp.ok) {
+      throw new Error(`HTTP ${resp.status}`);
+    }
+    const data = (await resp.json().catch(() => ({}))) as {
+      removed?: number;
+      status?: Mt5StatusResponse;
+    };
+    if (data.status) {
+      mt5StatusRef.current = data.status;
+      setMt5Status(data.status);
+    }
+    return data.removed ?? 0;
+  }, []);
+
   const handleKillSwitchMt5 = useCallback(async (active: boolean, closeAll: boolean) => {
     const activeUser = userRef.current;
     if (!activeUser) return;
@@ -2719,6 +2741,7 @@ export default function App() {
               onUpdateMt5Settings={handleUpdateMt5Settings}
               onPunchMt5={handlePunchMt5Order}
               onCancelMt5Order={handleCancelMt5Order}
+              onClearMt5DryRun={handleClearMt5DryRun}
               onKillSwitchMt5={handleKillSwitchMt5}
             />
           ))}

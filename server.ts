@@ -1859,6 +1859,16 @@ app.post('/api/mt5/orders/:id/cancel', async (req, res) => {
   res.json({ order: cancelled, status: mt5Store.getStatus(getMt5ConfigFlags()) });
 });
 
+app.post('/api/mt5/orders/clear-dry-run', async (req, res) => {
+  const user = await verifyFirebaseIdToken(req);
+  if (!user) {
+    res.status(401).json({ error: 'Authentication required.' });
+    return;
+  }
+  const removed = mt5Store.clearNonAuditOrders();
+  res.json({ removed, status: mt5Store.getStatus(getMt5ConfigFlags()) });
+});
+
 app.post('/api/mt5/kill-switch', async (req, res) => {
   const user = await verifyFirebaseIdToken(req);
   if (!user) {

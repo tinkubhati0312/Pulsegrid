@@ -14,6 +14,7 @@ export const MT5_SYMBOL_RE = /^[A-Za-z0-9._-]{3,20}$/;
 export const MT5_ABSOLUTE_MAX_LOTS = 5.0;
 export const MT5_MIN_LOTS = 0.01;
 export const MT5_HEARTBEAT_STALE_MS = 20_000;
+export const MT5_SENT_TIMEOUT_MS = 60_000;
 export const MT5_MAX_LEDGER_SIZE = 120;
 
 const VALID_MODES = new Set<Mt5ExecutionMode>(['dry_run', 'ea_bridge', 'metaapi']);
@@ -513,6 +514,43 @@ export class Mt5QueueStore {
     return cancelled;
   }
 
+  expireStaleSentOrders(nowMs: number = Date.now()): number {
+    let expired = 0;
+    for (const order of this.orders) {
+      if (
+        order.status === 'SENT' &&
+        order.mode === 'ea_bridge' &&
+        order.sentAt !== undefined &&
+        nowMs - order.sentAt > MT5_SENT_TIMEOUT_MS
+      ) {
+        order.status = 'REJECTED';
+        order.updatedAt = nowMs;
+        order.error = 'EA acknowledgement timed out — verify order in MT5 terminal.';
+        expired += 1;
+      }
+    }
+    return expired;
+  }
+
+  /**
+   * Clears only simulated DRY_RUN and CANCELLED entries while preserving real
+   * broker audit records (FILLED, REJECTED, QUEUED, SENT).
+   */
+  clearNonAuditOrders(): number {
+    const kept: Mt5OrderCommand[] = [];
+    let removed = 0;
+    for (const order of this.orders) {
+      if (order.status === 'DRY_RUN' || order.status === 'CANCELLED') {
+        this.byIdempotency.delete(order.idempotencyKey);
+        removed += 1;
+      } else {
+        kept.push(order);
+      }
+    }
+    this.orders = kept;
+    return removed;
+  }
+
   triggerKillSwitch(
     active: boolean,
     closeAllPositions: boolean,
@@ -624,6 +662,7 @@ export class Mt5QueueStore {
     flags: { eaSecretConfigured: boolean; metaApiConfigured: boolean },
     nowMs: number = Date.now(),
   ): Mt5StatusResponse {
+    this.expireStaleSentOrders(nowMs);
     const heartbeatAgeSec =
       this.lastHeartbeatAt !== null ? Math.max(0, Math.round((nowMs - this.lastHeartbeatAt) / 1000)) : null;
     const eaConnected =

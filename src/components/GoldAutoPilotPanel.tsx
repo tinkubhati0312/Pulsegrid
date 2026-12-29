@@ -12,6 +12,7 @@ import {
   ExternalLink,
   Play,
   RotateCcw,
+  Send,
   ShieldAlert,
   SlidersHorizontal,
   Square,
@@ -22,6 +23,8 @@ import type {
   GoldDeskResponse,
   GoldIntradayPoint,
   GoldNewsResponse,
+  Mt5CreateOrderInput,
+  Mt5StatusResponse,
   PaperPosition,
 } from '../types/market';
 import {
@@ -48,6 +51,9 @@ interface GoldAutoPilotPanelProps {
   onClosePosition: (positionId: string) => void;
   onResetGoldPaper: () => void;
   onOpenGoldDesk?: () => void;
+  mt5Status?: Mt5StatusResponse | null;
+  onPunchMt5?: (input: Mt5CreateOrderInput) => Promise<{ ok: boolean; error?: string }>;
+  onOpenMt5Tab?: () => void;
 }
 
 const EXIT_REASON_LABELS: Record<ClosedPaperTrade['exitReason'], string> = {
@@ -323,11 +329,16 @@ export function GoldAutoPilotPanel({
   onClosePosition,
   onResetGoldPaper,
   onOpenGoldDesk,
+  mt5Status = null,
+  onPunchMt5,
+  onOpenMt5Tab,
 }: GoldAutoPilotPanelProps) {
   const [showSettings, setShowSettings] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [bookTab, setBookTab] = useState<'positions' | 'journal'>('positions');
   const [selectedPlanId, setSelectedPlanId] = useState<string | null>(null);
+  const [mt5Notice, setMt5Notice] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
+  const [mt5BusyId, setMt5BusyId] = useState<string | null>(null);
 
   const goldEval = useMemo(
     () => evaluateGoldAutoPilot(desk, newsData, rules),
@@ -497,6 +508,27 @@ export function GoldAutoPilotPanel({
             Rules
           </button>
 
+          {onOpenMt5Tab && (
+            <button
+              type="button"
+              onClick={onOpenMt5Tab}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-md border transition-colors whitespace-nowrap shrink-0 ${
+                mt5Status?.settings.killSwitchActive
+                  ? 'border-rose-500/50 bg-rose-500/10 text-rose-600 dark:text-rose-400'
+                  : mt5Status?.settings.autoPunch
+                    ? 'border-emerald-500/50 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                    : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:border-blue-500'
+              }`}
+            >
+              <Send className="w-3.5 h-3.5" aria-hidden="true" />
+              {mt5Status?.settings.killSwitchActive
+                ? 'MT5 Halted'
+                : mt5Status?.settings.autoPunch
+                  ? 'MT5 Auto: ON'
+                  : 'MT5 Bridge'}
+            </button>
+          )}
+
           {onOpenGoldDesk && (
             <button
               type="button"
@@ -518,6 +550,25 @@ export function GoldAutoPilotPanel({
           </button>
         </div>
       </div>
+
+      {mt5Notice && (
+        <div
+          className={`px-3 py-2 rounded-md border text-xs flex items-center justify-between gap-2 ${
+            mt5Notice.tone === 'err'
+              ? 'border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-300'
+              : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+          }`}
+        >
+          <span>{mt5Notice.text}</span>
+          <button
+            type="button"
+            onClick={() => setMt5Notice(null)}
+            className="text-[11px] font-semibold underline shrink-0"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {/* Guards & Alerts */}
       {goldEval.macroBlackout.active && goldEval.macroBlackout.event && (
@@ -1081,6 +1132,55 @@ export function GoldAutoPilotPanel({
                               ? 'Open'
                               : `Paper ${plan.side}`}
                           </button>
+                          {onPunchMt5 && (
+                            <button
+                              type="button"
+                              disabled={
+                                mt5BusyId === plan.id ||
+                                Boolean(mt5Status?.settings.killSwitchActive)
+                              }
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void (async () => {
+                                  setMt5BusyId(plan.id);
+                                  setMt5Notice(null);
+                                  const oz = plan.quantity;
+                                  const lots = Math.max(0.01, Math.round((oz / 100) * 100) / 100);
+                                  const res = await onPunchMt5({
+                                    action: plan.side,
+                                    symbol: plan.contract || 'MGC',
+                                    lots,
+                                    entryPrice: plan.entryPrice,
+                                    stopLoss: plan.stopLoss,
+                                    target: plan.target2,
+                                    comment: `PG_GF_${plan.id}`.slice(0, 31),
+                                    source: 'manual',
+                                  });
+                                  setMt5BusyId(null);
+                                  if (res.ok) {
+                                    const modeLabel =
+                                      mt5Status?.settings.executionMode === 'dry_run'
+                                        ? 'Dry-Run'
+                                        : 'MT5 Queue';
+                                    setMt5Notice({
+                                      tone: 'ok',
+                                      text: `${modeLabel}: ${plan.side} ${plan.contract}→MT5 ${lots.toFixed(2)}L (SL $${plan.stopLoss.toFixed(2)}, TP $${plan.target2.toFixed(2)}).`,
+                                    });
+                                  } else {
+                                    setMt5Notice({
+                                      tone: 'err',
+                                      text: res.error ?? 'MT5 order rejected.',
+                                    });
+                                  }
+                                })();
+                              }}
+                              title="Punch this Gold Futures setup to MT5 bridge"
+                              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold rounded border border-blue-500/40 text-blue-600 dark:text-blue-400 hover:bg-blue-500/10 disabled:opacity-45 whitespace-nowrap"
+                            >
+                              <Send className="w-3 h-3" aria-hidden="true" />
+                              {mt5BusyId === plan.id ? '...' : 'MT5'}
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => void handleCopy(plan)}

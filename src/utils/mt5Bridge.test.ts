@@ -253,3 +253,48 @@ test('sanitizeOriginForMql5 and buildMt5ExpertAdvisorMq5 prevent MQL5 string inj
   assert.ok(mq5.includes('/api/mt5/bridge/ack'));
   assert.ok(mq5.includes('input int    InpMagicNumber   = 123456;'));
 });
+
+test('Mt5QueueStore expires stale SENT orders and clears only DRY_RUN/CANCELLED entries', () => {
+  const store = new Mt5QueueStore();
+  const t0 = Date.UTC(2026, 11, 29, 14, 0, 0);
+
+  // Dry-run entry
+  store.enqueue({ action: 'BUY', symbol: 'XAUUSD', lots: 0.01, idempotencyKey: 'd1' }, 'u', t0);
+
+  // Switch to EA bridge & claim an order that never ACKs
+  store.updateSettings({ executionMode: 'ea_bridge' });
+  const live = store.enqueue(
+    { action: 'BUY', symbol: 'XAUUSD', lots: 0.02, idempotencyKey: 'l1' },
+    'u',
+    t0 + 1000,
+  );
+  const cancelled = store.enqueue(
+    { action: 'SELL', symbol: 'XAUUSD', lots: 0.01, idempotencyKey: 'c1' },
+    'u',
+    t0 + 1500,
+  );
+  store.cancelOrder(cancelled.order!.id, 'manual cancel', t0 + 1600);
+
+  const claimed = store.claimPendingOrders(t0 + 2000);
+  assert.equal(claimed.length, 1);
+
+  // After 61 seconds without ACK, status expires to REJECTED
+  const statusAfter = store.getStatus(
+    { eaSecretConfigured: true, metaApiConfigured: false },
+    t0 + 63_000,
+  );
+  const expired = statusAfter.orders.find((o) => o.id === live.order!.id);
+  assert.equal(expired?.status, 'REJECTED');
+  assert.match(expired?.error ?? '', /timed out/i);
+
+  // Clearing non-audit entries removes DRY_RUN + CANCELLED but keeps REJECTED audit row
+  const removed = store.clearNonAuditOrders();
+  assert.equal(removed, 2);
+  const finalStatus = store.getStatus(
+    { eaSecretConfigured: true, metaApiConfigured: false },
+    t0 + 64_000,
+  );
+  assert.equal(finalStatus.orders.length, 1);
+  assert.equal(finalStatus.orders[0].id, live.order!.id);
+});
+

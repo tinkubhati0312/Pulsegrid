@@ -96,6 +96,7 @@ interface AutoPilotViewProps {
   onUpdateMt5Settings?: (patch: Partial<Mt5Settings>) => Promise<void>;
   onPunchMt5?: (input: Mt5CreateOrderInput) => Promise<{ ok: boolean; error?: string }>;
   onCancelMt5Order?: (orderId: string) => Promise<void>;
+  onClearMt5DryRun?: () => Promise<number>;
   onKillSwitchMt5?: (active: boolean, closeAll: boolean) => Promise<void>;
 }
 
@@ -145,6 +146,7 @@ export function AutoPilotView({
   onUpdateMt5Settings,
   onPunchMt5,
   onCancelMt5Order,
+  onClearMt5DryRun,
   onKillSwitchMt5,
 }: AutoPilotViewProps) {
   const [deskTab, setDeskTab] = useState<'equities' | 'gold' | 'xauusd' | 'mt5'>(initialDesk);
@@ -390,6 +392,9 @@ export function AutoPilotView({
           onClosePosition={onClosePosition}
           onResetGoldPaper={onResetGoldPaper}
           onOpenGoldDesk={onOpenGoldDesk}
+          mt5Status={mt5Status}
+          onPunchMt5={onPunchMt5}
+          onOpenMt5Tab={() => setDeskTab('mt5')}
         />
       ) : showXauSwitcher && deskTab === 'xauusd' && xauRules && onUpdateXauRules && onExecuteXauPlan && onResetXauPaper && onXauVenueChange ? (
         <XauUsdAutoPilotPanel
@@ -421,6 +426,7 @@ export function AutoPilotView({
           onUpdateSettings={onUpdateMt5Settings}
           onPunchOrder={onPunchMt5}
           onCancelOrder={onCancelMt5Order}
+          onClearDryRun={onClearMt5DryRun}
           onKillSwitch={onKillSwitchMt5}
         />
       ) : (
