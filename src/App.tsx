@@ -26,6 +26,7 @@ import { MarketPulseStrip } from './components/MarketPulseStrip';
 import { PnLAccountView } from './components/PnLAccountView';
 import { ScreenerTable } from './components/ScreenerTable';
 import { SectorHeatmap } from './components/SectorHeatmap';
+import { SmartMoneyView } from './components/SmartMoneyView';
 import { ToastStack } from './components/ToastStack';
 import { auth, signInWithGoogle, signOutUser } from './firebase';
 import {
@@ -225,17 +226,58 @@ function LiquidityObserverMark() {
   );
 }
 
-const NAV_ITEMS: { id: NavSection; label: string }[] = [
-  { id: 'screener', label: 'Screener' },
-  { id: 'autopilot', label: 'Auto-Pilot' },
-  { id: 'pnl', label: 'P&L' },
-  { id: 'gold', label: 'Gold' },
-  { id: 'crypto', label: 'Crypto' },
-  { id: 'charts', label: 'Charts' },
-  { id: 'sectors', label: 'Sectors' },
-  { id: 'alerts', label: 'Alerts' },
-  { id: 'watchlist', label: 'Watchlist' },
+type PrimarySectionId = 'markets' | 'smc' | 'charts' | 'execution';
+
+interface PrimarySectionGroup {
+  id: PrimarySectionId;
+  label: string;
+  defaultTab: NavSection;
+  items: { id: NavSection; label: string }[];
+}
+
+const PRIMARY_SECTIONS: PrimarySectionGroup[] = [
+  {
+    id: 'markets',
+    label: 'Markets',
+    defaultTab: 'screener',
+    items: [
+      { id: 'screener', label: 'Screener' },
+      { id: 'sectors', label: 'Sectors' },
+      { id: 'gold', label: 'Gold Desk' },
+      { id: 'crypto', label: 'Crypto Desk' },
+    ],
+  },
+  {
+    id: 'smc',
+    label: 'Smart Money',
+    defaultTab: 'smc',
+    items: [{ id: 'smc', label: 'SMC Analysis' }],
+  },
+  {
+    id: 'charts',
+    label: 'Charts',
+    defaultTab: 'charts',
+    items: [{ id: 'charts', label: 'TradingView' }],
+  },
+  {
+    id: 'execution',
+    label: 'Execution',
+    defaultTab: 'autopilot',
+    items: [
+      { id: 'autopilot', label: 'Auto-Pilot' },
+      { id: 'pnl', label: 'P&L' },
+      { id: 'alerts', label: 'Alerts' },
+      { id: 'watchlist', label: 'Watchlist' },
+    ],
+  },
 ];
+
+function getPrimarySectionForNav(nav: NavSection): PrimarySectionGroup {
+  return (
+    PRIMARY_SECTIONS.find((sec) => sec.items.some((i) => i.id === nav)) ??
+    PRIMARY_SECTIONS[0]
+  );
+}
 
 const PRESET_TABS: { id: ScannerPreset; label: string }[] = [
   { id: 'top5', label: 'Top Picks' },
@@ -2805,35 +2847,42 @@ export default function App() {
           </span>
         </button>
 
-        {/* Zone 2: Concise single-row navigation */}
+        {/* Zone 2: 4 clean top-level section links */}
         <nav
           aria-label="Primary navigation"
-          className="hidden lg:flex items-center gap-4 xl:gap-5 text-[13px] font-medium"
+          className="hidden lg:flex items-center gap-6 xl:gap-7 text-[13.5px] font-medium"
         >
-          {NAV_ITEMS.map((item) => {
-            const active = navSection === item.id;
+          {PRIMARY_SECTIONS.map((section) => {
+            const activeGroup = getPrimarySectionForNav(navSection);
+            const active = activeGroup.id === section.id;
+            const autoActive =
+              Boolean(user) &&
+              (autoPilot.rules.enabled ||
+                goldRules.enabled ||
+                xauRules.enabled ||
+                cryptoRules.enabled ||
+                openPositionsCount > 0);
             return (
               <button
-                key={item.id}
+                key={section.id}
                 type="button"
-                onClick={() => handleNavChange(item.id)}
+                onClick={() => {
+                  if (!active) handleNavChange(section.defaultTab);
+                }}
                 className={`relative py-1 inline-flex items-baseline gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
                   active
                     ? 'text-slate-900 dark:text-white font-semibold'
                     : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
                 }`}
               >
-                <span>{item.label}</span>
-                {authReady && !user && (item.id === 'autopilot' || item.id === 'pnl') && (
-                  <Lock
-                    className="w-3 h-3 text-slate-400/80 self-center shrink-0"
-                    aria-label="Login required"
-                  />
-                )}
-                {user && item.id === 'autopilot' && (autoPilot.rules.enabled || goldRules.enabled || xauRules.enabled || cryptoRules.enabled || openPositionsCount > 0) && (
+                <span>{section.label}</span>
+                {section.id === 'execution' && autoActive && (
                   <span
                     className={`font-mono-num text-[11px] font-semibold ${
-                      autoPilot.rules.enabled || goldRules.enabled || xauRules.enabled || cryptoRules.enabled
+                      autoPilot.rules.enabled ||
+                      goldRules.enabled ||
+                      xauRules.enabled ||
+                      cryptoRules.enabled
                         ? 'text-emerald-600 dark:text-emerald-400'
                         : 'text-blue-600 dark:text-blue-400'
                     }`}
@@ -2841,27 +2890,9 @@ export default function App() {
                     {openPositionsCount > 0 ? openPositionsCount : 'ON'}
                   </span>
                 )}
-                {user && item.id === 'pnl' && accountActivitySummary.hasActivity && (
-                  <span
-                    className={`font-mono-num text-[11px] font-semibold ${
-                      accountActivitySummary.total > 0
-                        ? 'text-emerald-600 dark:text-emerald-400'
-                        : accountActivitySummary.total < 0
-                          ? 'text-rose-600 dark:text-rose-400'
-                          : 'text-slate-400'
-                    }`}
-                  >
-                    {formatCompactPnL(accountActivitySummary.total, market)}
-                  </span>
-                )}
-                {item.id === 'alerts' && unreadAlerts > 0 && (
+                {section.id === 'execution' && unreadAlerts > 0 && (
                   <span className="font-mono-num text-[11px] font-semibold text-amber-600 dark:text-amber-400">
                     ({unreadAlerts})
-                  </span>
-                )}
-                {item.id === 'watchlist' && watchlistArr.length > 0 && (
-                  <span className="font-mono-num text-[11px] text-slate-400 dark:text-slate-500">
-                    {watchlistArr.length}
                   </span>
                 )}
                 {active && (
@@ -2901,46 +2932,123 @@ export default function App() {
         </div>
       </header>
 
-      {/* Mobile compact navigation strip */}
+      {/* Mobile compact section navigation strip */}
       <nav
         aria-label="Mobile navigation"
         className="lg:hidden sticky top-14 z-30 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B111B] px-3 overflow-x-auto grid-scroll flex items-center gap-1"
       >
-        {NAV_ITEMS.map((item) => {
-          const active = navSection === item.id;
+        {PRIMARY_SECTIONS.map((section) => {
+          const active = getPrimarySectionForNav(navSection).id === section.id;
           return (
             <button
-              key={item.id}
+              key={section.id}
               type="button"
-              onClick={() => handleNavChange(item.id)}
+              onClick={() => {
+                if (!active) handleNavChange(section.defaultTab);
+              }}
               className={`px-3 py-2 text-xs font-medium whitespace-nowrap shrink-0 border-b-2 transition-colors ${
                 active
-                  ? 'border-amber-500 text-slate-900 dark:text-white'
+                  ? 'border-amber-500 text-slate-900 dark:text-white font-semibold'
                   : 'border-transparent text-slate-500 dark:text-slate-400'
               }`}
             >
-              <span className="inline-flex items-center gap-1">
-                <span>{item.label}</span>
-                {authReady && !user && (item.id === 'autopilot' || item.id === 'pnl') && (
-                  <Lock className="w-3 h-3 text-slate-400/80 shrink-0" aria-hidden="true" />
-                )}
-              </span>
-              {item.id === 'alerts' && unreadAlerts > 0 ? ` (${unreadAlerts})` : ''}
+              {section.label}
+              {section.id === 'execution' && unreadAlerts > 0 ? ` (${unreadAlerts})` : ''}
             </button>
           );
         })}
       </nav>
 
-      {/* Workspace utility toolbar below top bar */}
-      <div className="px-4 lg:px-6 py-2 border-b border-slate-200/80 dark:border-slate-800/80 bg-white/75 dark:bg-[#0A101B] flex flex-col md:flex-row md:items-center md:justify-between gap-2">
+      {/* Section-wise Sub-Navigation & Utility Toolbar */}
+      <div className="px-4 lg:px-6 py-2 border-b border-slate-200/80 dark:border-slate-800/80 bg-white/75 dark:bg-[#0A101B] flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          {/* Market badge (US Equities) */}
-          <div
-            className="inline-flex items-center px-2.5 py-1 rounded-md bg-slate-200/75 dark:bg-slate-800/80 text-xs font-semibold text-slate-900 dark:text-white whitespace-nowrap shrink-0"
-            aria-label="Active equity market"
-          >
-            US Equities
-          </div>
+          {/* Active Section Sub-Tabs (Markets & Execution) */}
+          {(() => {
+            const group = getPrimarySectionForNav(navSection);
+            if (group.items.length > 1) {
+              return (
+                <div
+                  className="inline-flex items-center gap-0.5 rounded-md border border-slate-200 dark:border-slate-800 bg-slate-100/80 dark:bg-[#0F1725] p-0.5 overflow-x-auto grid-scroll"
+                  role="tablist"
+                  aria-label={`${group.label} sub-sections`}
+                >
+                  {group.items.map((item) => {
+                    const active = navSection === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => handleNavChange(item.id)}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+                          active
+                            ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                        }`}
+                      >
+                        <span>{item.label}</span>
+                        {authReady && !user && (item.id === 'autopilot' || item.id === 'pnl') && (
+                          <Lock className="w-3 h-3 text-slate-400/80 shrink-0" aria-label="Login required" />
+                        )}
+                        {user &&
+                          item.id === 'autopilot' &&
+                          (autoPilot.rules.enabled ||
+                            goldRules.enabled ||
+                            xauRules.enabled ||
+                            cryptoRules.enabled ||
+                            openPositionsCount > 0) && (
+                            <span
+                              className={`font-mono-num text-[10.5px] font-semibold ${
+                                autoPilot.rules.enabled ||
+                                goldRules.enabled ||
+                                xauRules.enabled ||
+                                cryptoRules.enabled
+                                  ? 'text-emerald-600 dark:text-emerald-400'
+                                  : 'text-blue-600 dark:text-blue-400'
+                              }`}
+                            >
+                              {openPositionsCount > 0 ? openPositionsCount : 'ON'}
+                            </span>
+                          )}
+                        {user && item.id === 'pnl' && accountActivitySummary.hasActivity && (
+                          <span
+                            className={`font-mono-num text-[10.5px] font-semibold ${
+                              accountActivitySummary.total > 0
+                                ? 'text-emerald-600 dark:text-emerald-400'
+                                : accountActivitySummary.total < 0
+                                  ? 'text-rose-600 dark:text-rose-400'
+                                  : 'text-slate-400'
+                            }`}
+                          >
+                            {formatCompactPnL(accountActivitySummary.total, market)}
+                          </span>
+                        )}
+                        {item.id === 'alerts' && unreadAlerts > 0 && (
+                          <span className="font-mono-num text-[10.5px] font-semibold text-amber-600 dark:text-amber-400">
+                            {unreadAlerts}
+                          </span>
+                        )}
+                        {item.id === 'watchlist' && watchlistArr.length > 0 && (
+                          <span className="font-mono-num text-[10.5px] text-slate-400 dark:text-slate-500">
+                            {watchlistArr.length}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              );
+            }
+            return (
+              <div
+                className="inline-flex items-center px-2.5 py-1 rounded-md bg-slate-200/75 dark:bg-slate-800/80 text-xs font-semibold text-slate-900 dark:text-white whitespace-nowrap shrink-0"
+                aria-label="Active section"
+              >
+                {group.label} · {group.items[0].label}
+              </div>
+            );
+          })()}
 
           {/* Live XAU/USD Spot Quick-Jump into XAU/USD TradingView Chart */}
           <button
@@ -3251,6 +3359,21 @@ export default function App() {
               setNavSection('charts');
             }}
             onRefreshDesk={() => void runCryptoTick(true)}
+          />
+        )}
+
+        {/* SMART MONEY CONCEPT (SMC) INSTITUTIONAL ANALYSIS DESK */}
+        {navSection === 'smc' && (
+          <SmartMoneyView
+            stocks={marketStocks}
+            xauData={xauData}
+            cryptoData={cryptoData}
+            isDark={isDark}
+            onOpenAlertModal={(sym, price) => handleOpenAlertModal(sym, price)}
+            onOpenChart={(symbol) => {
+              setTvSymbol(symbol);
+              setNavSection('charts');
+            }}
           />
         )}
 
