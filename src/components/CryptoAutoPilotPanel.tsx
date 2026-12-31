@@ -526,8 +526,12 @@ export function CryptoAutoPilotPanel({
             <div className="md:col-span-2 p-8 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] text-center text-xs text-slate-400">
               Connecting to live OKX BTC &amp; ETH Spot + Perpetual Futures feeds...
             </div>
+          ) : evaluation.plans.filter((p) => p.qualified).length === 0 ? (
+            <div className="md:col-span-2 p-8 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F1725] text-center text-xs text-slate-500 dark:text-slate-400">
+              No confirmed Crypto setup right now — setups appear automatically only once breakout/reclaim and live DOM confirm.
+            </div>
           ) : (
-            evaluation.plans.map((plan) => {
+            evaluation.plans.filter((p) => p.qualified).map((plan) => {
               const alreadyOpen = openSymbols.has(plan.symbol);
               const blocked = alreadyOpen || lossHalted || tradeCapHit || maxSlotsHit;
               const isBuy = plan.side === 'BUY';

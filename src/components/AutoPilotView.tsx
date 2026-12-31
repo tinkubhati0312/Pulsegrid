@@ -175,7 +175,7 @@ export function AutoPilotView({
   onTogglePhoneView,
 }: AutoPilotViewProps) {
   const [deskTab, setDeskTab] = useState<'equities' | 'gold' | 'xauusd' | 'crypto' | 'mt5'>(initialDesk);
-  const [setupFilter, setSetupFilter] = useState<'top5' | 'qualified' | 'all'>('top5');
+  const [setupFilter, setSetupFilter] = useState<'top5' | 'qualified'>('top5');
   const [showSettings, setShowSettings] = useState(false);
   const [copiedSymbol, setCopiedSymbol] = useState<string | null>(null);
   const [bookTab, setBookTab] = useState<'positions' | 'journal'>('positions');
@@ -242,9 +242,8 @@ export function AutoPilotView({
     [candidates, dailyTradeCap, rules.onePerSector],
   );
   const displayedCandidates = useMemo(() => {
-    if (setupFilter === 'top5') return top5Candidates;
-    if (setupFilter === 'qualified') return candidates.filter((c) => c.qualified);
-    return candidates.slice(0, 18);
+    if (setupFilter === 'top5') return top5Candidates.filter((c) => c.qualified);
+    return candidates.filter((c) => c.qualified);
   }, [candidates, setupFilter, top5Candidates]);
 
   const openSymbolSet = useMemo(
@@ -1042,18 +1041,7 @@ export function AutoPilotView({
                   : 'text-slate-500 dark:text-slate-400'
               }`}
             >
-              Qualified ({qualifiedCount})
-            </button>
-            <button
-              type="button"
-              onClick={() => setSetupFilter('all')}
-              className={`px-2.5 py-1 rounded font-medium whitespace-nowrap ${
-                setupFilter === 'all'
-                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
-                  : 'text-slate-500 dark:text-slate-400'
-              }`}
-            >
-              All Top ({Math.min(18, candidates.length)})
+              All Confirmed ({qualifiedCount})
             </button>
           </div>
         </div>
@@ -1061,7 +1049,7 @@ export function AutoPilotView({
         <div className={phoneView ? '' : 'overflow-x-auto grid-scroll'}>
           {displayedCandidates.length === 0 ? (
             <div className="px-4 py-10 text-center text-xs text-slate-500 dark:text-slate-400">
-              No stocks currently pass all 5 rules. Switch to <strong>All Top</strong> to see which rule is blocking near-miss setups, or adjust thresholds under <strong>Rules</strong>.
+              No confirmed equity setups right now — setups appear automatically only when all 5 mandatory rules confirm.
             </div>
           ) : phoneView ? (
             <div className="divide-y divide-slate-200 dark:divide-slate-800">

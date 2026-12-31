@@ -408,13 +408,18 @@ export function XauUsdAutoPilotPanel({
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
+  const confirmedXauPlans = useMemo(
+    () => xauEval.plans.filter((p) => p.qualified),
+    [xauEval.plans],
+  );
+
   const selectedPlan = useMemo(() => {
     if (selectedPlanId) {
-      const found = xauEval.plans.find((p) => p.id === selectedPlanId);
+      const found = confirmedXauPlans.find((p) => p.id === selectedPlanId);
       if (found) return found;
     }
-    return xauEval.preferredPlan ?? xauEval.plans[0] ?? null;
-  }, [selectedPlanId, xauEval.plans, xauEval.preferredPlan]);
+    return (xauEval.preferredPlan?.qualified ? xauEval.preferredPlan : null) ?? confirmedXauPlans[0] ?? null;
+  }, [selectedPlanId, confirmedXauPlans, xauEval.preferredPlan]);
 
   const activeChartOverlay = useMemo<OverlayLevels | null>(() => {
     if (!selectedPlanId && xauOpen.length > 0) {
@@ -983,7 +988,7 @@ export function XauUsdAutoPilotPanel({
                 Select any setup below to overlay Entry, SL, T1, and T2 on live spot flow.
               </p>
             </div>
-            {xauEval.plans.length > 0 && (
+            {confirmedXauPlans.length > 0 && (
               <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
                 {xauOpen.length > 0 && (
                   <button
@@ -998,7 +1003,7 @@ export function XauUsdAutoPilotPanel({
                     Open Trade
                   </button>
                 )}
-                {xauEval.plans.map((p) => {
+                {confirmedXauPlans.map((p) => {
                   const isSelected =
                     (selectedPlanId !== null && selectedPlanId === p.id) ||
                     (selectedPlanId === null && xauOpen.length === 0 && selectedPlan?.id === p.id);
@@ -1090,13 +1095,15 @@ export function XauUsdAutoPilotPanel({
           </span>
         </div>
 
-        {xauEval.plans.length === 0 ? (
-          <div className="px-4 py-10 text-center text-xs text-slate-400">
-            Connecting to live Swissquote XAU/USD &amp; OKX 10-layer DOM feed...
+        {confirmedXauPlans.length === 0 ? (
+          <div className="px-4 py-10 text-center text-xs text-slate-500 dark:text-slate-400">
+            {xauEval.plans.length === 0
+              ? 'Connecting to live Swissquote XAU/USD & OKX 10-layer DOM feed...'
+              : 'No confirmed XAU/USD setup right now — setups appear automatically only when all rules and live DOM align.'}
           </div>
         ) : phoneView ? (
           <div className="divide-y divide-slate-200 dark:divide-slate-800">
-            {xauEval.plans.map((plan) => {
+            {confirmedXauPlans.map((plan) => {
               const entryGate = canOpenGoldTrade(openPositions, plan.side);
               const canEnter =
                 entryGate.allowed && !lossHalted && !tradeCapHit && !xauEval.macroBlackout.active;
@@ -1286,7 +1293,7 @@ export function XauUsdAutoPilotPanel({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-xs">
-                {xauEval.plans.map((plan) => {
+                {confirmedXauPlans.map((plan) => {
                   const entryGate = canOpenGoldTrade(openPositions, plan.side);
                   const canEnter =
                     entryGate.allowed && !lossHalted && !tradeCapHit && !xauEval.macroBlackout.active;

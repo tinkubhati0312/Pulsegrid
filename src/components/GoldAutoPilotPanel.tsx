@@ -401,13 +401,18 @@ export function GoldAutoPilotPanel({
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
+  const confirmedGoldPlans = useMemo(
+    () => goldEval.plans.filter((p) => p.qualified),
+    [goldEval.plans],
+  );
+
   const selectedPlan = useMemo(() => {
     if (selectedPlanId) {
-      const found = goldEval.plans.find((p) => p.id === selectedPlanId);
+      const found = confirmedGoldPlans.find((p) => p.id === selectedPlanId);
       if (found) return found;
     }
-    return goldEval.preferredPlan ?? goldEval.plans[0] ?? null;
-  }, [selectedPlanId, goldEval.plans, goldEval.preferredPlan]);
+    return (goldEval.preferredPlan?.qualified ? goldEval.preferredPlan : null) ?? confirmedGoldPlans[0] ?? null;
+  }, [selectedPlanId, confirmedGoldPlans, goldEval.preferredPlan]);
 
   const activeChartOverlay = useMemo<OverlayLevels | null>(() => {
     if (!selectedPlanId && goldOpen.length > 0) {
@@ -934,7 +939,7 @@ export function GoldAutoPilotPanel({
               Click any setup row below to preview its Entry, SL, T1, and T2 on the intraday curve.
             </p>
           </div>
-          {goldEval.plans.length > 0 && (
+          {confirmedGoldPlans.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
               {goldOpen.length > 0 && (
                 <button
@@ -949,7 +954,7 @@ export function GoldAutoPilotPanel({
                   Open Trade
                 </button>
               )}
-              {goldEval.plans.map((p) => {
+              {confirmedGoldPlans.map((p) => {
                 const isSelected =
                   (selectedPlanId !== null && selectedPlanId === p.id) ||
                   (selectedPlanId === null && goldOpen.length === 0 && selectedPlan?.id === p.id);
@@ -1016,13 +1021,15 @@ export function GoldAutoPilotPanel({
           </span>
         </div>
 
-        {goldEval.plans.length === 0 ? (
-          <div className="px-4 py-10 text-center text-xs text-slate-400">
-            Connecting to live COMEX Gold Futures (`GC=F`) feed...
+        {confirmedGoldPlans.length === 0 ? (
+          <div className="px-4 py-10 text-center text-xs text-slate-500 dark:text-slate-400">
+            {goldEval.plans.length === 0
+              ? 'Connecting to live COMEX Gold Futures (`GC=F`) feed...'
+              : 'No confirmed Gold Futures setup right now — setups appear automatically only when all rules confirm.'}
           </div>
         ) : phoneView ? (
           <div className="divide-y divide-slate-200 dark:divide-slate-800">
-            {goldEval.plans.map((plan) => {
+            {confirmedGoldPlans.map((plan) => {
               const entryGate = canOpenGoldTrade(openPositions, plan.side);
               const canEnter =
                 entryGate.allowed && !lossHalted && !tradeCapHit && !goldEval.macroBlackout.active;
@@ -1208,7 +1215,7 @@ export function GoldAutoPilotPanel({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-xs">
-                {goldEval.plans.map((plan) => {
+                {confirmedGoldPlans.map((plan) => {
                   const entryGate = canOpenGoldTrade(openPositions, plan.side);
                   const canEnter =
                     entryGate.allowed && !lossHalted && !tradeCapHit && !goldEval.macroBlackout.active;

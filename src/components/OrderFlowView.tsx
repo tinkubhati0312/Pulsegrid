@@ -17,6 +17,8 @@ import {
 } from '../utils/orderFlowAnalytics';
 import { FootprintChart } from './FootprintChart';
 import { OrderFlowVisualCharts } from './OrderFlowVisualCharts';
+import { OrderFlowVcpPanel } from './OrderFlowVcpPanel';
+import type { VcpCandleLike } from '../utils/orderFlowVcp';
 
 interface AssetItem {
   key: OrderFlowInstrumentKey;
@@ -80,6 +82,7 @@ export function OrderFlowView({ isDark, onOpenChart }: OrderFlowViewProps) {
   const [tapeMode, setTapeMode] = useState<'all' | 'whales'>('all');
 
   const [data, setData] = useState<OrderFlowResponse | null>(null);
+  const [contextCandles, setContextCandles] = useState<VcpCandleLike[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const inflightRef = useRef(false);
@@ -120,8 +123,40 @@ export function OrderFlowView({ isDark, onOpenChart }: OrderFlowViewProps) {
     setTickSize(defaultStep);
     setTimeframeSec(nextKey === 'XAUUSD' ? 15 : 60);
     setData(null);
+    setContextCandles([]);
     setLoading(true);
   };
+
+  // Fetch real live 5m OHLCV candles so VCP analysis & printed Entry/SL/Exit work immediately on load
+  useEffect(() => {
+    let cancelled = false;
+    const loadContextCandles = async () => {
+      try {
+        let url = '';
+        if (selectedKey === 'XAUUSD') {
+          url = '/api/market/xauusd/chart?tf=5m';
+        } else {
+          const asset = selectedKey.startsWith('BTC') ? 'BTC' : 'ETH';
+          const mode = selectedKey.endsWith('FUT') ? 'FUT' : 'SPOT';
+          url = `/api/market/crypto/chart?asset=${asset}&mode=${mode}&tf=5m`;
+        }
+        const res = await fetch(url);
+        if (!res.ok) return;
+        const json = (await res.json()) as { candles?: VcpCandleLike[] };
+        if (!cancelled && Array.isArray(json?.candles)) {
+          setContextCandles(json.candles);
+        }
+      } catch {
+        // Non-blocking: VCP will fall back cleanly to live footprint bars once >=6 accumulate
+      }
+    };
+    void loadContextCandles();
+    const id = window.setInterval(() => void loadContextCandles(), 30_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
+  }, [selectedKey]);
 
   // Initial load when instrument changes
   useEffect(() => {
@@ -145,8 +180,9 @@ export function OrderFlowView({ isDark, onOpenChart }: OrderFlowViewProps) {
         imbalanceRatio: 3,
         maxBars: 11,
         maxPriceRows: 24,
+        contextCandles,
       }),
-    [data, timeframeSec, tickSize],
+    [data, timeframeSec, tickSize, contextCandles],
   );
 
   const rTone = regimeTone(report.summary.regime);
@@ -211,7 +247,7 @@ export function OrderFlowView({ isDark, onOpenChart }: OrderFlowViewProps) {
 
         <div className="flex flex-wrap items-center justify-between gap-2">
           {/* Asset Switcher */}
-          <div className="inline-flex items-center rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] p-0.5">
+          <div className="inline-flex max-w-full overflow-x-auto items-center rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] p-0.5">
             {FLOW_ASSETS.map((item) => {
               const active = selectedKey === item.key;
               return (
@@ -394,7 +430,16 @@ export function OrderFlowView({ isDark, onOpenChart }: OrderFlowViewProps) {
             </div>
           </section>
 
-          {/* Centerpiece Footprint Cluster Chart */}
+          {/* VCP Pattern Analysis & Actionable Entry / SL / Exit Trade Plan */}
+          <OrderFlowVcpPanel
+            vcp={report.vcp}
+            label={assetMeta.label}
+            tickSize={tickSize}
+            unit={data.unit}
+            totalBarCount={report.totalBarCount}
+          />
+
+          {/* Centerpiece Footprint Cluster Chart (with printed VCP Entry / SL / Exit markers) */}
           <FootprintChart
             report={report}
             label={assetMeta.label}

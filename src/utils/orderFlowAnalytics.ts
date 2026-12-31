@@ -3,6 +3,11 @@ import type {
   OrderFlowOrderBook,
   OrderFlowTrade,
 } from '../types/market';
+import {
+  analyzeVcpOrderFlow,
+  type VcpCandleLike,
+  type VcpOrderFlowAnalysis,
+} from './orderFlowVcp';
 
 export type OrderFlowTimeframeSec = 15 | 30 | 60 | 180 | 300;
 
@@ -108,6 +113,8 @@ export interface OrderFlowReport {
   recentTrades: OrderFlowTrade[];
   summary: OrderFlowSummary;
   bookMetrics: OrderFlowBookMetrics | null;
+  vcp: VcpOrderFlowAnalysis;
+  totalBarCount: number;
 }
 
 export function getTickStepOptions(key: OrderFlowInstrumentKey): number[] {
@@ -265,6 +272,7 @@ export interface BuildOrderFlowOptions {
   imbalanceRatio?: number;
   maxBars?: number;
   maxPriceRows?: number;
+  contextCandles?: VcpCandleLike[];
 }
 
 export function buildOrderFlowReport(
@@ -278,6 +286,7 @@ export function buildOrderFlowReport(
     imbalanceRatio = 3,
     maxBars = 12,
     maxPriceRows = 28,
+    contextCandles,
   } = options;
 
   const bookMetrics = computeOrderFlowBookMetrics(orderBook);
@@ -314,6 +323,20 @@ export function buildOrderFlowReport(
         interpretation: 'Connect to the live feed to populate real tick-by-tick footprint clusters and CVD.',
       },
       bookMetrics,
+      vcp: analyzeVcpOrderFlow({
+        bars: [],
+        contextCandles,
+        tickSize,
+        pocPrice: 0,
+        vah: 0,
+        val: 0,
+        regime: 'BALANCED',
+        netDelta: 0,
+        buyImbalanceTotal: 0,
+        sellImbalanceTotal: 0,
+        bookMetrics,
+      }),
+      totalBarCount: 0,
     };
   }
 
@@ -607,6 +630,20 @@ export function buildOrderFlowReport(
     interpretation = `Market sells lead at ${(100 - buyPct).toFixed(1)}% with net delta ${formatSignedVolume(netDelta)} and ${sellImbalanceTotal} sell imbalance stack(s). Watch support near VAL ${formatFlowPrice(val, tickSize)}.`;
   }
 
+  const vcp = analyzeVcpOrderFlow({
+    bars: fullBars.slice(-48),
+    contextCandles,
+    tickSize,
+    pocPrice,
+    vah,
+    val,
+    regime,
+    netDelta,
+    buyImbalanceTotal,
+    sellImbalanceTotal,
+    bookMetrics,
+  });
+
   return {
     tickSize,
     timeframeSec,
@@ -638,5 +675,7 @@ export function buildOrderFlowReport(
       interpretation,
     },
     bookMetrics,
+    vcp,
+    totalBarCount: fullBars.length,
   };
 }

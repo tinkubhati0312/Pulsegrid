@@ -894,53 +894,62 @@ export function SmartMoneyView({
               </div>
 
               <div className="p-4 space-y-4">
-                {/* Key Price Levels Grid */}
-                <div className="grid grid-cols-2 gap-px bg-slate-200 dark:bg-slate-800 rounded-md overflow-hidden border border-slate-200 dark:border-slate-800">
-                  <div className="bg-slate-50 dark:bg-[#0B111C] p-3">
-                    <div className="text-[10.5px] text-slate-500 dark:text-slate-400">
-                      Preferred Entry Zone
+                {report.tradePlan.verdict === 'LOOK_FOR_BUY' || report.tradePlan.verdict === 'LOOK_FOR_SELL' ? (
+                  <>
+                    {/* Key Price Levels Grid (Confirmed Setup Only) */}
+                    <div className="grid grid-cols-2 gap-px bg-slate-200 dark:bg-slate-800 rounded-md overflow-hidden border border-slate-200 dark:border-slate-800">
+                      <div className="bg-slate-50 dark:bg-[#0B111C] p-3">
+                        <div className="text-[10.5px] text-slate-500 dark:text-slate-400">
+                          Confirmed Entry Zone ({report.tradePlan.verdict === 'LOOK_FOR_BUY' ? 'BUY' : 'SELL'})
+                        </div>
+                        <div className="font-mono-num text-[13px] font-semibold text-slate-900 dark:text-white mt-0.5">
+                          {formatSmcPrice(report.tradePlan.entryLow, report.currentPrice)} –{' '}
+                          {formatSmcPrice(report.tradePlan.entryHigh, report.currentPrice)}
+                        </div>
+                      </div>
+                      <div className="bg-slate-50 dark:bg-[#0B111C] p-3">
+                        <div className="text-[10.5px] text-rose-600 dark:text-rose-400 font-medium">
+                          Invalidation (Stop Loss)
+                        </div>
+                        <div className="font-mono-num text-[13px] font-semibold text-rose-700 dark:text-rose-300 mt-0.5">
+                          {formatSmcPrice(report.tradePlan.stopLoss, report.currentPrice)}
+                        </div>
+                      </div>
+                      <div className="bg-slate-50 dark:bg-[#0B111C] p-3">
+                        <div className="text-[10.5px] text-emerald-600 dark:text-emerald-400 font-medium">
+                          Target 1 (Cut 50%, SL to Cost)
+                        </div>
+                        <div className="font-mono-num text-[13px] font-semibold text-emerald-700 dark:text-emerald-300 mt-0.5">
+                          {formatSmcPrice(report.tradePlan.tp1, report.currentPrice)}{' '}
+                          <span className="text-[10.5px] font-normal text-slate-500 dark:text-slate-400">
+                            (1:{report.tradePlan.riskRewardTp1.toFixed(1)})
+                          </span>
+                        </div>
+                      </div>
+                      <div className="bg-slate-50 dark:bg-[#0B111C] p-3">
+                        <div className="text-[10.5px] text-emerald-600 dark:text-emerald-400 font-medium">
+                          Target 2 (Full Liquidity)
+                        </div>
+                        <div className="font-mono-num text-[13px] font-semibold text-emerald-700 dark:text-emerald-300 mt-0.5">
+                          {formatSmcPrice(report.tradePlan.tp2, report.currentPrice)}{' '}
+                          <span className="text-[10.5px] font-normal text-slate-500 dark:text-slate-400">
+                            (1:{report.tradePlan.riskRewardTp2.toFixed(1)})
+                          </span>
+                        </div>
+                      </div>
                     </div>
-                    <div className="font-mono-num text-[13px] font-semibold text-slate-900 dark:text-white mt-0.5">
-                      {formatSmcPrice(report.tradePlan.entryLow, report.currentPrice)} –{' '}
-                      {formatSmcPrice(report.tradePlan.entryHigh, report.currentPrice)}
-                    </div>
-                  </div>
-                  <div className="bg-slate-50 dark:bg-[#0B111C] p-3">
-                    <div className="text-[10.5px] text-rose-600 dark:text-rose-400 font-medium">
-                      Invalidation (Stop Loss)
-                    </div>
-                    <div className="font-mono-num text-[13px] font-semibold text-rose-700 dark:text-rose-300 mt-0.5">
-                      {formatSmcPrice(report.tradePlan.stopLoss, report.currentPrice)}
-                    </div>
-                  </div>
-                  <div className="bg-slate-50 dark:bg-[#0B111C] p-3">
-                    <div className="text-[10.5px] text-emerald-600 dark:text-emerald-400 font-medium">
-                      Target 1 (Cut 50%, SL to Cost)
-                    </div>
-                    <div className="font-mono-num text-[13px] font-semibold text-emerald-700 dark:text-emerald-300 mt-0.5">
-                      {formatSmcPrice(report.tradePlan.tp1, report.currentPrice)}{' '}
-                      <span className="text-[10.5px] font-normal text-slate-500 dark:text-slate-400">
-                        (1:{report.tradePlan.riskRewardTp1.toFixed(1)})
-                      </span>
-                    </div>
-                  </div>
-                  <div className="bg-slate-50 dark:bg-[#0B111C] p-3">
-                    <div className="text-[10.5px] text-emerald-600 dark:text-emerald-400 font-medium">
-                      Target 2 (Full Liquidity)
-                    </div>
-                    <div className="font-mono-num text-[13px] font-semibold text-emerald-700 dark:text-emerald-300 mt-0.5">
-                      {formatSmcPrice(report.tradePlan.tp2, report.currentPrice)}{' '}
-                      <span className="text-[10.5px] font-normal text-slate-500 dark:text-slate-400">
-                        (1:{report.tradePlan.riskRewardTp2.toFixed(1)})
-                      </span>
-                    </div>
-                  </div>
-                </div>
 
-                <p className="text-[11.5px] text-slate-600 dark:text-slate-300 leading-relaxed">
-                  <strong className="text-slate-900 dark:text-slate-100">Invalidation Rule:</strong>{' '}
-                  {report.tradePlan.invalidationText}
-                </p>
+                    <p className="text-[11.5px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                      <strong className="text-slate-900 dark:text-slate-100">Invalidation Rule:</strong>{' '}
+                      {report.tradePlan.invalidationText}
+                    </p>
+                  </>
+                ) : (
+                  <div className="rounded-md border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-[#0B111C] px-3.5 py-3 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                    <strong className="text-slate-900 dark:text-slate-100">No confirmed setup yet.</strong>{' '}
+                    Entry, Stop Loss, and Target levels will appear automatically once all SMC confirmations align.
+                  </div>
+                )}
 
                 {/* Confirmation Checklist */}
                 <div className="border-t border-slate-200/80 dark:border-slate-800/80 pt-3.5 space-y-2.5">
@@ -987,11 +996,20 @@ export function SmartMoneyView({
                 <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-200/80 dark:border-slate-800/80">
                   <button
                     type="button"
-                    onClick={() => onOpenAlertModal(alertSymbol, report.tradePlan.entryMid)}
+                    onClick={() =>
+                      onOpenAlertModal(
+                        alertSymbol,
+                        report.tradePlan.verdict === 'LOOK_FOR_BUY' || report.tradePlan.verdict === 'LOOK_FOR_SELL'
+                          ? report.tradePlan.entryMid
+                          : report.currentPrice,
+                      )
+                    }
                     className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-md bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 transition-colors"
                   >
                     <BellPlus className="w-3.5 h-3.5" />
-                    Set Alert at Entry ({formatSmcPrice(report.tradePlan.entryMid, report.currentPrice)})
+                    {report.tradePlan.verdict === 'LOOK_FOR_BUY' || report.tradePlan.verdict === 'LOOK_FOR_SELL'
+                      ? `Set Alert at Entry (${formatSmcPrice(report.tradePlan.entryMid, report.currentPrice)})`
+                      : 'Set Price Alert'}
                   </button>
                   <button
                     type="button"
