@@ -161,6 +161,49 @@ export function contextCandlesToVcpBars(candles: VcpCandleLike[]): FootprintBar[
   });
 }
 
+export function aggregateCandlesByFactor(
+  candles: VcpCandleLike[],
+  factor: number,
+): VcpCandleLike[] {
+  const valid = candles.filter(
+    (c) =>
+      Number.isFinite(c.open) &&
+      Number.isFinite(c.high) &&
+      Number.isFinite(c.low) &&
+      Number.isFinite(c.close) &&
+      c.high >= c.low,
+  );
+  const step = Math.max(1, Math.floor(factor));
+  if (step <= 1 || valid.length === 0) return valid;
+
+  const aggregated: VcpCandleLike[] = [];
+  for (let i = 0; i < valid.length; i += step) {
+    const chunk = valid.slice(i, i + step);
+    if (chunk.length === 0) continue;
+    let high = -Infinity;
+    let low = Infinity;
+    let volume = 0;
+    let hasVolume = false;
+    for (const c of chunk) {
+      if (c.high > high) high = c.high;
+      if (c.low < low) low = c.low;
+      if (typeof c.volume === 'number' && Number.isFinite(c.volume)) {
+        volume += c.volume;
+        hasVolume = true;
+      }
+    }
+    aggregated.push({
+      time: chunk[0].time,
+      open: chunk[0].open,
+      high,
+      low,
+      close: chunk[chunk.length - 1].close,
+      volume: hasVolume ? volume : undefined,
+    });
+  }
+  return aggregated;
+}
+
 function roundToTick(price: number, tickSize: number): number {
   const step = Math.max(0.01, tickSize);
   const rounded = Math.round(price / step) * step;

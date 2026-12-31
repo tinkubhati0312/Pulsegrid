@@ -9,7 +9,7 @@ import {
   type VcpOrderFlowAnalysis,
 } from './orderFlowVcp';
 
-export type OrderFlowTimeframeSec = 15 | 30 | 60 | 180 | 300;
+export type OrderFlowTimeframeSec = 15 | 30 | 60 | 180 | 300 | 900 | 3600 | 14400;
 
 export interface FootprintLevel {
   price: number;
@@ -118,10 +118,14 @@ export interface OrderFlowReport {
 }
 
 export function getTickStepOptions(key: OrderFlowInstrumentKey): number[] {
-  if (key === 'BTC-FUT' || key === 'BTC-SPOT') return [1, 5, 10, 25, 50];
-  if (key === 'ETH-FUT' || key === 'ETH-SPOT') return [0.5, 1, 2, 5];
-  // XAUUSD FX Spot
-  return [0.1, 0.25, 0.5, 1, 2];
+  if (key === 'BTC-FUT' || key === 'BTC-SPOT') {
+    return [0.01, 0.05, 0.1, 0.25, 0.5, 1, 5, 10, 25, 50];
+  }
+  if (key === 'ETH-FUT' || key === 'ETH-SPOT') {
+    return [0.01, 0.05, 0.1, 0.25, 0.5, 1, 2, 5];
+  }
+  // XAUUSD FX Spot (0.01 through 1.00 + 2.00)
+  return [0.01, 0.02, 0.05, 0.1, 0.25, 0.5, 1, 2];
 }
 
 export function getDefaultTickStep(key: OrderFlowInstrumentKey, price: number): number {
@@ -191,6 +195,10 @@ function formatBucketLabel(bucketTsSec: number, tfSec: number): string {
   if (tfSec < 60) {
     const ss = String(d.getSeconds()).padStart(2, '0');
     return `${hh}:${mm}:${ss}`;
+  }
+  if (tfSec >= 14400) {
+    const dd = String(d.getDate()).padStart(2, '0');
+    return `${dd} ${hh}:${mm}`;
   }
   return `${hh}:${mm}`;
 }
@@ -284,8 +292,8 @@ export function buildOrderFlowReport(
     timeframeSec,
     tickSize,
     imbalanceRatio = 3,
-    maxBars = 12,
-    maxPriceRows = 28,
+    maxBars = 14,
+    maxPriceRows = 48,
     contextCandles,
   } = options;
 

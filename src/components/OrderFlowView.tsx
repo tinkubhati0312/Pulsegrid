@@ -18,7 +18,7 @@ import {
 import { FootprintChart } from './FootprintChart';
 import { OrderFlowVisualCharts } from './OrderFlowVisualCharts';
 import { OrderFlowVcpPanel } from './OrderFlowVcpPanel';
-import type { VcpCandleLike } from '../utils/orderFlowVcp';
+import { aggregateCandlesByFactor, type VcpCandleLike } from '../utils/orderFlowVcp';
 
 interface AssetItem {
   key: OrderFlowInstrumentKey;
@@ -40,7 +40,12 @@ const FLOW_TIMEFRAMES: Array<{ sec: OrderFlowTimeframeSec; label: string }> = [
   { sec: 60, label: '1m' },
   { sec: 180, label: '3m' },
   { sec: 300, label: '5m' },
+  { sec: 900, label: '15m' },
+  { sec: 3600, label: '1H' },
+  { sec: 14400, label: '4H' },
 ];
+
+const ROW_COUNT_OPTIONS = [32, 48, 64, 80] as const;
 
 function regimeTone(regime: OrderFlowRegime): { text: string; bg: string } {
   if (regime === 'AGGRESSIVE_BUYING' || regime === 'BULLISH_ABSORPTION') {
@@ -78,6 +83,7 @@ export function OrderFlowView({ isDark, onOpenChart }: OrderFlowViewProps) {
   const [selectedKey, setSelectedKey] = useState<OrderFlowInstrumentKey>('BTC-FUT');
   const [timeframeSec, setTimeframeSec] = useState<OrderFlowTimeframeSec>(60);
   const [tickSize, setTickSize] = useState<number>(10);
+  const [maxPriceRows, setMaxPriceRows] = useState<number>(48);
   const [isLivePoll, setIsLivePoll] = useState<boolean>(true);
   const [tapeMode, setTapeMode] = useState<'all' | 'whales'>('all');
 
@@ -127,24 +133,43 @@ export function OrderFlowView({ isDark, onOpenChart }: OrderFlowViewProps) {
     setLoading(true);
   };
 
-  // Fetch real live 5m OHLCV candles so VCP analysis & printed Entry/SL/Exit work immediately on load
+  // Fetch real live OHLCV candles matching selected bar timeframe (aggregate 4x 1H for 4H)
+  const vcpTimeframeLabel =
+    timeframeSec === 900
+      ? '15m'
+      : timeframeSec === 3600
+        ? '1H'
+        : timeframeSec === 14400
+          ? '4H'
+          : '5m';
+
   useEffect(() => {
     let cancelled = false;
+    const apiTf =
+      timeframeSec === 900
+        ? '15m'
+        : timeframeSec === 3600 || timeframeSec === 14400
+          ? '1H'
+          : '5m';
     const loadContextCandles = async () => {
       try {
         let url = '';
         if (selectedKey === 'XAUUSD') {
-          url = '/api/market/xauusd/chart?tf=5m';
+          url = `/api/market/xauusd/chart?tf=${apiTf}`;
         } else {
           const asset = selectedKey.startsWith('BTC') ? 'BTC' : 'ETH';
           const mode = selectedKey.endsWith('FUT') ? 'FUT' : 'SPOT';
-          url = `/api/market/crypto/chart?asset=${asset}&mode=${mode}&tf=5m`;
+          url = `/api/market/crypto/chart?asset=${asset}&mode=${mode}&tf=${apiTf}`;
         }
         const res = await fetch(url);
         if (!res.ok) return;
         const json = (await res.json()) as { candles?: VcpCandleLike[] };
         if (!cancelled && Array.isArray(json?.candles)) {
-          setContextCandles(json.candles);
+          const nextCandles =
+            timeframeSec === 14400
+              ? aggregateCandlesByFactor(json.candles, 4)
+              : json.candles;
+          setContextCandles(nextCandles);
         }
       } catch {
         // Non-blocking: VCP will fall back cleanly to live footprint bars once >=6 accumulate
@@ -156,7 +181,7 @@ export function OrderFlowView({ isDark, onOpenChart }: OrderFlowViewProps) {
       cancelled = true;
       window.clearInterval(id);
     };
-  }, [selectedKey]);
+  }, [selectedKey, timeframeSec]);
 
   // Initial load when instrument changes
   useEffect(() => {
@@ -178,11 +203,11 @@ export function OrderFlowView({ isDark, onOpenChart }: OrderFlowViewProps) {
         timeframeSec,
         tickSize,
         imbalanceRatio: 3,
-        maxBars: 11,
-        maxPriceRows: 24,
+        maxBars: 14,
+        maxPriceRows,
         contextCandles,
       }),
-    [data, timeframeSec, tickSize, contextCandles],
+    [data, timeframeSec, tickSize, maxPriceRows, contextCandles],
   );
 
   const rTone = regimeTone(report.summary.regime);
@@ -285,9 +310,26 @@ export function OrderFlowView({ isDark, onOpenChart }: OrderFlowViewProps) {
               </select>
             </label>
 
+            {/* Footprint Row Depth */}
+            <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              <span>Rows</span>
+              <select
+                aria-label="Footprint price ladder row count"
+                value={maxPriceRows}
+                onChange={(e) => setMaxPriceRows(Number(e.target.value))}
+                className="px-2 py-1 text-xs font-mono-num font-medium rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+              >
+                {ROW_COUNT_OPTIONS.map((count) => (
+                  <option key={count} value={count}>
+                    {count}
+                  </option>
+                ))}
+              </select>
+            </label>
+
             {/* Timeframe Selector */}
-            <div className="inline-flex items-center gap-1.5">
-              <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+            <div className="inline-flex max-w-full overflow-x-auto items-center gap-1.5">
+              <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 shrink-0">
                 Bar
               </span>
               <div className="inline-flex items-center rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] p-0.5">
@@ -298,7 +340,7 @@ export function OrderFlowView({ isDark, onOpenChart }: OrderFlowViewProps) {
                       key={tf.sec}
                       type="button"
                       onClick={() => setTimeframeSec(tf.sec)}
-                      className={`px-2 py-1 text-xs font-mono-num font-medium rounded transition-colors ${
+                      className={`px-2 py-1 text-xs font-mono-num font-medium rounded transition-colors whitespace-nowrap ${
                         active
                           ? 'bg-amber-500 text-slate-950 font-semibold'
                           : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
@@ -437,6 +479,7 @@ export function OrderFlowView({ isDark, onOpenChart }: OrderFlowViewProps) {
             tickSize={tickSize}
             unit={data.unit}
             totalBarCount={report.totalBarCount}
+            timeframeLabel={vcpTimeframeLabel}
           />
 
           {/* Centerpiece Footprint Cluster Chart (with printed VCP Entry / SL / Exit markers) */}

@@ -11,6 +11,7 @@ import {
   formatFlowVolume,
   formatSignedVolume,
   getDefaultTickStep,
+  getTickStepOptions,
 } from './orderFlowAnalytics';
 
 function makeTrades(
@@ -158,5 +159,47 @@ describe('orderFlowAnalytics', () => {
     assert.equal(m.topBidWall?.price, 99);
     assert.equal(m.topAskWall?.price, 102);
     assert.equal(m.spread, 1);
+  });
+
+  it('supports 0.01 to 1 tick steps, 15m/1H/4H timeframes, and deeper default 48-row ladder', () => {
+    for (const key of ['BTC-FUT', 'BTC-SPOT', 'ETH-FUT', 'ETH-SPOT', 'XAUUSD'] as const) {
+      const opts = getTickStepOptions(key);
+      assert.ok(opts.includes(0.01), `${key} should include 0.01 tick step`);
+      assert.ok(opts.includes(0.05), `${key} should include 0.05 tick step`);
+      assert.ok(opts.includes(0.1), `${key} should include 0.1 tick step`);
+      assert.ok(opts.includes(0.25), `${key} should include 0.25 tick step`);
+      assert.ok(opts.includes(0.5), `${key} should include 0.5 tick step`);
+      assert.ok(opts.includes(1), `${key} should include 1 tick step`);
+    }
+
+    assert.equal(bucketPrice(3566.123, 0.01), 3566.12);
+    assert.equal(formatFlowPrice(51052.14, 0.01), '51,052.14');
+    assert.equal(formatFlowPrice(3566.12, 0.01), '3,566.12');
+
+    // Generate 45 distinct tick levels spanning 0.44 and ensure default maxPriceRows >= 48 keeps all
+    const base = 1_700_000_000 - (1_700_000_000 % 14400);
+    const trades: OrderFlowTrade[] = Array.from({ length: 45 }, (_, i) => ({
+      id: `tf-${i}`,
+      ts: (base + i * 60) * 1000,
+      price: Number((3560 + i * 0.01).toFixed(2)),
+      size: 1,
+      side: i % 2 === 0 ? 'buy' : 'sell',
+      notional: 3560,
+    }));
+
+    const r15 = buildOrderFlowReport(trades, null, { timeframeSec: 900, tickSize: 0.01 });
+    assert.equal(r15.bars.length, 3, '45 minutes of trades should span 3 x 15m bars');
+    assert.equal(r15.priceLadder.length, 45, 'default maxPriceRows (48) should keep all 45 rows');
+
+    const r1h = buildOrderFlowReport(trades, null, { timeframeSec: 3600, tickSize: 0.01 });
+    assert.equal(r1h.bars.length, 1, '45 minutes of trades should sit inside 1 x 1H bar');
+
+    const r4hTrades = makeTrades([
+      [base + 100, 3560.01, 2, 'buy'],
+      [base + 14400 + 100, 3561.5, 3, 'sell'],
+    ]);
+    const r4h = buildOrderFlowReport(r4hTrades, null, { timeframeSec: 14400, tickSize: 0.01 });
+    assert.equal(r4h.bars.length, 2, '4H timeframe should split bars across 14400s boundary');
+    assert.match(r4h.bars[0].label, /^\d{2} \d{2}:\d{2}$/, '4H bar label should show DD HH:MM');
   });
 });

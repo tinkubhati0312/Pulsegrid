@@ -13,6 +13,7 @@ interface OrderFlowVcpPanelProps {
   tickSize: number;
   unit: string;
   totalBarCount: number;
+  timeframeLabel?: string;
 }
 
 function stageBadge(stage: VcpStage): { text: string; tone: string } {
@@ -56,6 +57,7 @@ export function OrderFlowVcpPanel({
   tickSize,
   unit,
   totalBarCount,
+  timeframeLabel = '5m',
 }: OrderFlowVcpPanelProps) {
   const [copied, setCopied] = useState(false);
   const badge = stageBadge(vcp.stage);
@@ -120,7 +122,7 @@ export function OrderFlowVcpPanel({
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
             {vcp.headline} ·{' '}
             {vcp.sourceKind === 'candles_5m'
-              ? `${vcp.analyzedBarCount} live 5m candles + real-time flow`
+              ? `${vcp.analyzedBarCount} live ${timeframeLabel} candles + real-time flow`
               : `${Math.max(totalBarCount, vcp.analyzedBarCount)} live footprint bar${Math.max(totalBarCount, vcp.analyzedBarCount) === 1 ? '' : 's'}`}{' '}
             · Quality {vcp.score}/100
           </p>

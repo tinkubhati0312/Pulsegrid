@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { FootprintBar } from './orderFlowAnalytics';
-import { analyzeVcpOrderFlow } from './orderFlowVcp';
+import { aggregateCandlesByFactor, analyzeVcpOrderFlow } from './orderFlowVcp';
 
 function makeBar(
   idx: number,
@@ -268,5 +268,37 @@ describe('orderFlowVcp', () => {
 
     assert.equal(liveResult.sourceKind, 'footprint');
     assert.equal(liveResult.analyzedBarCount, 8);
+  });
+
+  it('aggregates consecutive 1H candles into accurate 4H OHLCV bars', () => {
+    const hourly = [
+      { time: 1_700_000_000, open: 3500, high: 3510, low: 3495, close: 3505, volume: 10 },
+      { time: 1_700_003_600, open: 3505, high: 3520, low: 3502, close: 3518, volume: 15 },
+      { time: 1_700_007_200, open: 3518, high: 3519, low: 3490, close: 3498, volume: 20 },
+      { time: 1_700_010_800, open: 3498, high: 3512, low: 3497, close: 3511, volume: 25 },
+      { time: 1_700_014_400, open: 3511, high: 3530, low: 3510, close: 3525, volume: 12 },
+      { time: 1_700_018_000, open: 3525, high: 3528, low: 3515, close: 3516, volume: 18 },
+      { time: 1_700_021_600, open: 3516, high: 3522, low: 3508, close: 3520, volume: 14 },
+      { time: 1_700_025_200, open: 3520, high: 3540, low: 3519, close: 3538, volume: 16 },
+    ];
+
+    const h4 = aggregateCandlesByFactor(hourly, 4);
+    assert.equal(h4.length, 2);
+    assert.deepEqual(h4[0], {
+      time: 1_700_000_000,
+      open: 3500,
+      high: 3520,
+      low: 3490,
+      close: 3511,
+      volume: 70,
+    });
+    assert.deepEqual(h4[1], {
+      time: 1_700_014_400,
+      open: 3511,
+      high: 3540,
+      low: 3508,
+      close: 3538,
+      volume: 60,
+    });
   });
 });

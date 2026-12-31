@@ -228,11 +228,11 @@ export function FootprintChart({
       </div>
 
       {/* Scrollable Aligned Footprint Matrix */}
-      <div className="overflow-x-auto grid-scroll">
+      <div className="overflow-auto max-h-[680px] grid-scroll">
         <table className="w-full border-collapse text-[11px] font-mono-num min-w-[820px]">
-          <thead className="bg-slate-50/90 dark:bg-[#0B111C] border-b border-slate-200 dark:border-slate-800">
+          <thead className="sticky top-0 z-20 bg-slate-50 dark:bg-[#0B111C] border-b border-slate-200 dark:border-slate-800 shadow-[0_1px_0_rgba(148,163,184,0.2)]">
             <tr>
-              <th className="sticky left-0 z-10 bg-slate-50 dark:bg-[#0B111C] py-2 px-2.5 text-left font-sans text-[10.5px] font-semibold text-slate-500 dark:text-slate-400 border-r border-slate-200 dark:border-slate-800 w-[96px] min-w-[96px]">
+              <th className="sticky top-0 left-0 z-30 bg-slate-50 dark:bg-[#0B111C] py-2 px-2.5 text-left font-sans text-[10.5px] font-semibold text-slate-500 dark:text-slate-400 border-r border-slate-200 dark:border-slate-800 w-[96px] min-w-[96px]">
                 Price / Profile
               </th>
               {report.bars.map((bar) => {
@@ -393,9 +393,9 @@ export function FootprintChart({
           </tbody>
 
           {/* Per-Bar Order Flow Summary Footer */}
-          <tfoot className="border-t-2 border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0B111C] text-[10.5px]">
+          <tfoot className="sticky bottom-0 z-20 border-t-2 border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0B111C] text-[10.5px] shadow-[0_-1px_0_rgba(148,163,184,0.2)]">
             <tr className="border-b border-slate-200/70 dark:border-slate-800/70">
-              <td className="sticky left-0 z-10 bg-slate-50 dark:bg-[#0B111C] py-1.5 px-2.5 font-sans font-semibold text-slate-600 dark:text-slate-400 border-r border-slate-200 dark:border-slate-800">
+              <td className="sticky left-0 z-30 bg-slate-50 dark:bg-[#0B111C] py-1.5 px-2.5 font-sans font-semibold text-slate-600 dark:text-slate-400 border-r border-slate-200 dark:border-slate-800">
                 Bar Vol
               </td>
               {report.bars.map((bar) => (
@@ -408,7 +408,7 @@ export function FootprintChart({
               ))}
             </tr>
             <tr className="border-b border-slate-200/70 dark:border-slate-800/70">
-              <td className="sticky left-0 z-10 bg-slate-50 dark:bg-[#0B111C] py-1.5 px-2.5 font-sans font-semibold text-slate-600 dark:text-slate-400 border-r border-slate-200 dark:border-slate-800">
+              <td className="sticky left-0 z-30 bg-slate-50 dark:bg-[#0B111C] py-1.5 px-2.5 font-sans font-semibold text-slate-600 dark:text-slate-400 border-r border-slate-200 dark:border-slate-800">
                 Bar Delta
               </td>
               {report.bars.map((bar) => (
@@ -427,7 +427,7 @@ export function FootprintChart({
               ))}
             </tr>
             <tr className="border-b border-slate-200/70 dark:border-slate-800/70">
-              <td className="sticky left-0 z-10 bg-slate-50 dark:bg-[#0B111C] py-1.5 px-2.5 font-sans font-semibold text-slate-600 dark:text-slate-400 border-r border-slate-200 dark:border-slate-800">
+              <td className="sticky left-0 z-30 bg-slate-50 dark:bg-[#0B111C] py-1.5 px-2.5 font-sans font-semibold text-slate-600 dark:text-slate-400 border-r border-slate-200 dark:border-slate-800">
                 Cum Δ (CVD)
               </td>
               {report.bars.map((bar) => (
@@ -444,7 +444,7 @@ export function FootprintChart({
               ))}
             </tr>
             <tr>
-              <td className="sticky left-0 z-10 bg-slate-50 dark:bg-[#0B111C] py-1.5 px-2.5 font-sans font-semibold text-slate-600 dark:text-slate-400 border-r border-slate-200 dark:border-slate-800">
+              <td className="sticky left-0 z-30 bg-slate-50 dark:bg-[#0B111C] py-1.5 px-2.5 font-sans font-semibold text-slate-600 dark:text-slate-400 border-r border-slate-200 dark:border-slate-800">
                 Trades / Imb
               </td>
               {report.bars.map((bar) => (
