@@ -20,6 +20,15 @@ import { FootprintBubbleChart } from './FootprintBubbleChart';
 import { OrderFlowVisualCharts } from './OrderFlowVisualCharts';
 import { OrderFlowVcpPanel } from './OrderFlowVcpPanel';
 import { aggregateCandlesByFactor, type VcpCandleLike } from '../utils/orderFlowVcp';
+import {
+  clearLockedEntryForKey,
+  dismissClosedBannerForKey,
+  loadLockedEntryStore,
+  makeLockedEntryKey,
+  reconcileLockedFootprintEntry,
+  saveLockedEntryStore,
+  type LockedEntryStore,
+} from '../utils/lockedFootprintEntry';
 
 interface AssetItem {
   key: OrderFlowInstrumentKey;
@@ -97,6 +106,7 @@ export function OrderFlowView({ isDark, onOpenChart }: OrderFlowViewProps) {
   }>({ tfSec: 60, candles: [] });
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
+  const [lockedStore, setLockedStore] = useState<LockedEntryStore>(() => loadLockedEntryStore());
   const inflightRef = useRef(false);
 
   const assetMeta = FLOW_ASSETS.find((a) => a.key === selectedKey) ?? FLOW_ASSETS[0];
@@ -228,6 +238,45 @@ export function OrderFlowView({ isDark, onOpenChart }: OrderFlowViewProps) {
       }),
     [data, timeframeSec, tickSize, maxBars, maxPriceRows, activeContextCandles],
   );
+
+  const activeLockKey = makeLockedEntryKey(selectedKey, timeframeSec);
+  const activeLockedEntry = lockedStore.active[activeLockKey] ?? null;
+  const activeLastClosed = lockedStore.lastClosed[activeLockKey] ?? null;
+
+  // Lock confirmed Footprint VCP entries and keep them active through pullbacks until SL or TP2 hits
+  useEffect(() => {
+    if (!data || !Number.isFinite(data.lastPrice) || data.lastPrice <= 0) return;
+    setLockedStore((prev) => {
+      const result = reconcileLockedFootprintEntry({
+        store: prev,
+        instrumentKey: selectedKey,
+        timeframeSec,
+        timeframeLabel: vcpTimeframeLabel,
+        liveVcp: report.vcp,
+        currentPrice: data.lastPrice,
+        trades: data.trades,
+      });
+      if (!result.changed) return prev;
+      saveLockedEntryStore(result.store);
+      return result.store;
+    });
+  }, [data, report.vcp, selectedKey, timeframeSec, vcpTimeframeLabel]);
+
+  const handleClearLocked = useCallback(() => {
+    setLockedStore((prev) => {
+      const next = clearLockedEntryForKey(prev, activeLockKey);
+      if (next !== prev) saveLockedEntryStore(next);
+      return next;
+    });
+  }, [activeLockKey]);
+
+  const handleDismissClosed = useCallback(() => {
+    setLockedStore((prev) => {
+      const next = dismissClosedBannerForKey(prev, activeLockKey);
+      if (next !== prev) saveLockedEntryStore(next);
+      return next;
+    });
+  }, [activeLockKey]);
 
   const rTone = regimeTone(report.summary.regime);
   const tapeRows = tapeMode === 'whales' ? report.largeTrades : report.recentTrades;
@@ -516,6 +565,11 @@ export function OrderFlowView({ isDark, onOpenChart }: OrderFlowViewProps) {
             unit={data.unit}
             totalBarCount={report.totalBarCount}
             timeframeLabel={vcpTimeframeLabel}
+            currentPrice={data.lastPrice}
+            lockedEntry={activeLockedEntry}
+            lastClosed={activeLastClosed}
+            onClearLocked={handleClearLocked}
+            onDismissClosed={handleDismissClosed}
           />
 
           {/* Centerpiece Footprint Cluster Chart (with printed VCP Entry / SL / Exit markers) */}
