@@ -20,7 +20,7 @@ interface FootprintChartProps {
 
 interface HoveredCellInfo {
   bar: FootprintBar;
-  level: FootprintLevel;
+  level: FootprintLevel | null;
 }
 
 export function FootprintChart({
@@ -53,6 +53,12 @@ export function FootprintChart({
     }
     return { map: m, maxVol: Math.max(0.0001, maxVol) };
   }, [report.priceProfile]);
+
+  const liveBarCount = useMemo(
+    () => report.bars.filter((b) => !b.isContextCandle).length,
+    [report.bars],
+  );
+  const contextBarCount = report.bars.length - liveBarCount;
 
   const activeBucketPrice = useMemo(() => {
     if (report.priceLadder.length === 0 || !Number.isFinite(lastPrice)) return null;
@@ -119,7 +125,8 @@ export function FootprintChart({
             Footprint Cluster Chart
           </h2>
           <span className="text-xs font-mono-num text-slate-500 dark:text-slate-400">
-            {label} · {report.bars.length} bars · tick {report.tickSize} · {report.summary.tradeCount.toLocaleString()}{' '}
+            {label} · {report.bars.length} bars
+            {contextBarCount > 0 ? ` (${liveBarCount} live · ${contextBarCount} OHLC)` : ''} · tick {report.tickSize} · {report.summary.tradeCount.toLocaleString()}{' '}
             {unit === 'ticks' ? 'spot ticks' : `real trades (${unit})`}
           </span>
         </div>
@@ -172,7 +179,7 @@ export function FootprintChart({
 
       {/* Hover Inspection Strip */}
       <div className="px-4 py-1.5 border-b border-slate-100 dark:border-slate-800/60 bg-slate-50/70 dark:bg-[#0B111C] flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono-num min-h-[28px]">
-        {hovered ? (
+        {hovered && hovered.level ? (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-slate-700 dark:text-slate-300">
             <span className="text-slate-500 dark:text-slate-400">
               {hovered.bar.label}
@@ -213,6 +220,25 @@ export function FootprintChart({
               </span>
             )}
           </div>
+        ) : hovered && hovered.bar.isContextCandle ? (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-slate-700 dark:text-slate-300">
+            <span className="text-slate-500 dark:text-slate-400">
+              {hovered.bar.label} (Real OHLCV history)
+            </span>
+            <span>O {formatFlowPrice(hovered.bar.open, report.tickSize)}</span>
+            <span className="text-emerald-600 dark:text-emerald-400">
+              H {formatFlowPrice(hovered.bar.high, report.tickSize)}
+            </span>
+            <span className="text-rose-600 dark:text-rose-400">
+              L {formatFlowPrice(hovered.bar.low, report.tickSize)}
+            </span>
+            <span className="font-semibold text-slate-900 dark:text-white">
+              C {formatFlowPrice(hovered.bar.close, report.tickSize)}
+            </span>
+            {hovered.bar.volume > 0 && (
+              <span>Vol {formatFlowVolume(hovered.bar.volume)}</span>
+            )}
+          </div>
         ) : (
           <div className="text-slate-500 dark:text-slate-400">
             Hover any cluster cell for exact Bid × Ask breakdown · Left number = market sells hitting Bid · Right number = market buys lifting Ask
@@ -240,12 +266,27 @@ export function FootprintChart({
                 return (
                   <th
                     key={bar.bucketTs}
-                    className="py-1.5 px-1.5 text-center font-medium text-slate-700 dark:text-slate-200 border-r border-slate-200/70 dark:border-slate-800/70 min-w-[98px]"
+                    title={
+                      bar.isContextCandle
+                        ? `Historical OHLCV bar (${bar.label}) · O ${formatFlowPrice(bar.open, report.tickSize)} H ${formatFlowPrice(bar.high, report.tickSize)} L ${formatFlowPrice(bar.low, report.tickSize)} C ${formatFlowPrice(bar.close, report.tickSize)}`
+                        : `Live Bid × Ask footprint bar (${bar.label})`
+                    }
+                    className={`py-1.5 px-1.5 text-center font-medium border-r border-slate-200/70 dark:border-slate-800/70 min-w-[98px] ${
+                      bar.isContextCandle
+                        ? 'text-slate-500 dark:text-slate-400'
+                        : 'text-slate-700 dark:text-slate-200'
+                    }`}
                   >
                     <div className="flex items-center justify-center gap-1.5">
                       <span
                         className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                          up ? 'bg-emerald-500' : 'bg-rose-500'
+                          bar.isContextCandle
+                            ? up
+                              ? 'border border-emerald-500/80 bg-transparent'
+                              : 'border border-rose-500/80 bg-transparent'
+                            : up
+                              ? 'bg-emerald-500'
+                              : 'bg-rose-500'
                         }`}
                         aria-hidden="true"
                       />
@@ -308,6 +349,36 @@ export function FootprintChart({
 
                   {/* Bar Price Cells */}
                   {report.bars.map((bar, barIdx) => {
+                    if (bar.isContextCandle) {
+                      const bodyLo = Math.min(bar.open, bar.close) - report.tickSize * 0.5;
+                      const bodyHi = Math.max(bar.open, bar.close) + report.tickSize * 0.5;
+                      const inBody = price >= bodyLo && price <= bodyHi;
+                      const inWick =
+                        price >= bar.low - report.tickSize * 0.5 &&
+                        price <= bar.high + report.tickSize * 0.5;
+                      const up = bar.close >= bar.open;
+                      return (
+                        <td
+                          key={`${bar.bucketTs}-${price}`}
+                          onMouseEnter={() => setHovered({ bar, level: null })}
+                          onMouseLeave={() => setHovered(null)}
+                          className={`py-1 px-1.5 text-center border-r border-slate-100/80 dark:border-slate-800/50 cursor-crosshair ${
+                            inBody
+                              ? up
+                                ? 'bg-emerald-500/[0.11] shadow-[inset_2px_0_0_rgba(16,185,129,0.55)] text-emerald-700/70 dark:text-emerald-300/70'
+                                : 'bg-rose-500/[0.11] shadow-[inset_2px_0_0_rgba(244,63,94,0.55)] text-rose-700/70 dark:text-rose-300/70'
+                              : inWick
+                                ? up
+                                  ? 'shadow-[inset_1px_0_0_rgba(16,185,129,0.3)] text-slate-400/70 dark:text-slate-600'
+                                  : 'shadow-[inset_1px_0_0_rgba(244,63,94,0.3)] text-slate-400/70 dark:text-slate-600'
+                                : 'text-slate-300/70 dark:text-slate-700/80'
+                          }`}
+                        >
+                          {inBody ? (up ? '▲' : '▼') : '·'}
+                        </td>
+                      );
+                    }
+
                     const level = barLevelMaps[barIdx].get(price);
                     if (!level) {
                       return (
@@ -401,9 +472,13 @@ export function FootprintChart({
               {report.bars.map((bar) => (
                 <td
                   key={`vol-${bar.bucketTs}`}
-                  className="py-1.5 px-1.5 text-center text-slate-800 dark:text-slate-200 font-medium border-r border-slate-200/70 dark:border-slate-800/70"
+                  className={`py-1.5 px-1.5 text-center font-medium border-r border-slate-200/70 dark:border-slate-800/70 ${
+                    bar.isContextCandle
+                      ? 'text-slate-500 dark:text-slate-400'
+                      : 'text-slate-800 dark:text-slate-200'
+                  }`}
                 >
-                  {formatFlowVolume(bar.volume)}
+                  {bar.isContextCandle && bar.volume <= 0 ? '—' : formatFlowVolume(bar.volume)}
                 </td>
               ))}
             </tr>
@@ -415,14 +490,16 @@ export function FootprintChart({
                 <td
                   key={`dlt-${bar.bucketTs}`}
                   className={`py-1.5 px-1.5 text-center font-bold border-r border-slate-200/70 dark:border-slate-800/70 ${
-                    bar.delta > 0
-                      ? 'text-emerald-600 dark:text-emerald-400 bg-emerald-500/8'
-                      : bar.delta < 0
-                        ? 'text-rose-600 dark:text-rose-400 bg-rose-500/8'
-                        : 'text-slate-500 dark:text-slate-400'
+                    bar.isContextCandle
+                      ? 'text-slate-400 dark:text-slate-600 font-normal'
+                      : bar.delta > 0
+                        ? 'text-emerald-600 dark:text-emerald-400 bg-emerald-500/8'
+                        : bar.delta < 0
+                          ? 'text-rose-600 dark:text-rose-400 bg-rose-500/8'
+                          : 'text-slate-500 dark:text-slate-400'
                   }`}
                 >
-                  {formatSignedVolume(bar.delta)}
+                  {bar.isContextCandle ? '—' : formatSignedVolume(bar.delta)}
                 </td>
               ))}
             </tr>
@@ -434,12 +511,14 @@ export function FootprintChart({
                 <td
                   key={`cvd-${bar.bucketTs}`}
                   className={`py-1.5 px-1.5 text-center font-semibold border-r border-slate-200/70 dark:border-slate-800/70 ${
-                    bar.cvd >= 0
-                      ? 'text-emerald-700 dark:text-emerald-300'
-                      : 'text-rose-700 dark:text-rose-300'
+                    bar.isContextCandle
+                      ? 'text-slate-400 dark:text-slate-600 font-normal'
+                      : bar.cvd >= 0
+                        ? 'text-emerald-700 dark:text-emerald-300'
+                        : 'text-rose-700 dark:text-rose-300'
                   }`}
                 >
-                  {formatSignedVolume(bar.cvd)}
+                  {bar.isContextCandle ? '—' : formatSignedVolume(bar.cvd)}
                 </td>
               ))}
             </tr>
@@ -452,12 +531,20 @@ export function FootprintChart({
                   key={`cnt-${bar.bucketTs}`}
                   className="py-1.5 px-1.5 text-center text-slate-500 dark:text-slate-400 border-r border-slate-200/70 dark:border-slate-800/70"
                 >
-                  {bar.tradeCount}
-                  {(bar.buyImbalances > 0 || bar.sellImbalances > 0) && (
-                    <span className="ml-1">
-                      (<span className="text-emerald-600 dark:text-emerald-400">{bar.buyImbalances}</span>/
-                      <span className="text-rose-600 dark:text-rose-400">{bar.sellImbalances}</span>)
+                  {bar.isContextCandle ? (
+                    <span className="text-[10px] font-sans text-slate-400 dark:text-slate-500">
+                      OHLC
                     </span>
+                  ) : (
+                    <>
+                      {bar.tradeCount}
+                      {(bar.buyImbalances > 0 || bar.sellImbalances > 0) && (
+                        <span className="ml-1">
+                          (<span className="text-emerald-600 dark:text-emerald-400">{bar.buyImbalances}</span>/
+                          <span className="text-rose-600 dark:text-rose-400">{bar.sellImbalances}</span>)
+                        </span>
+                      )}
+                    </>
                   )}
                 </td>
               ))}

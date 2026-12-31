@@ -202,4 +202,47 @@ describe('orderFlowAnalytics', () => {
     assert.equal(r4h.bars.length, 2, '4H timeframe should split bars across 14400s boundary');
     assert.match(r4h.bars[0].label, /^\d{2} \d{2}:\d{2}$/, '4H bar label should show DD HH:MM');
   });
+
+  it('keeps an 8-bar footprint cluster by prepending real OHLCV context bars without fabricating delta or imbalances', () => {
+    const base = 1_700_000_000 - (1_700_000_000 % 60);
+    // Only 2 live 1m trade-bucket bars
+    const trades = makeTrades([
+      [base + 600 + 5, 100, 3, 'buy'],
+      [base + 660 + 5, 101, 2, 'sell'],
+    ]);
+    // 10 real preceding 1m OHLCV candles (timestamps before base + 600)
+    const contextCandles = Array.from({ length: 10 }, (_, i) => ({
+      time: base + i * 60,
+      open: 98 + i * 0.1,
+      high: 105 + i, // far outside live ladder to confirm it does not dilute active tick rows
+      low: 95,
+      close: 99 + i * 0.1,
+      volume: 50 + i * 5,
+    }));
+
+    const r8 = buildOrderFlowReport(trades, null, {
+      timeframeSec: 60,
+      tickSize: 1,
+      footprintContextCandles: contextCandles,
+    });
+
+    assert.equal(r8.bars.length, 8, 'default maxBars should fill to 8 aligned bars');
+    assert.equal(r8.bars.filter((b) => b.isContextCandle).length, 6, '6 prior bars should be real OHLC context');
+    assert.equal(r8.bars.filter((b) => !b.isContextCandle).length, 2, '2 newest bars should remain live tick bars');
+    assert.deepEqual(r8.priceLadder, [101, 100], 'price ladder must stay strictly derived from live tick bars');
+    assert.equal(r8.summary.totalVolume, 5, 'summary volume must reflect real live trades only');
+    assert.equal(r8.summary.netDelta, 1, 'summary netDelta must reflect real live trades only');
+    assert.equal(r8.bars[0].delta, 0, 'context candle must not fabricate bar delta');
+    assert.equal(r8.bars[0].levels.length, 0, 'context candle must not fabricate per-price Bid x Ask cells');
+    assert.ok(r8.bars[0].volume > 0, 'context candle preserves real OHLCV volume');
+
+    const r6 = buildOrderFlowReport(trades, null, {
+      timeframeSec: 60,
+      tickSize: 1,
+      maxBars: 6,
+      footprintContextCandles: contextCandles,
+    });
+    assert.equal(r6.bars.length, 6, 'maxBars: 6 should produce a 6-bar cluster');
+    assert.equal(r6.bars.filter((b) => b.isContextCandle).length, 4);
+  });
 });

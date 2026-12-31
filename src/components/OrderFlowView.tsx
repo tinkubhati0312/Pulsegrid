@@ -16,6 +16,7 @@ import {
   type OrderFlowTimeframeSec,
 } from '../utils/orderFlowAnalytics';
 import { FootprintChart } from './FootprintChart';
+import { FootprintBubbleChart } from './FootprintBubbleChart';
 import { OrderFlowVisualCharts } from './OrderFlowVisualCharts';
 import { OrderFlowVcpPanel } from './OrderFlowVcpPanel';
 import { aggregateCandlesByFactor, type VcpCandleLike } from '../utils/orderFlowVcp';
@@ -46,6 +47,7 @@ const FLOW_TIMEFRAMES: Array<{ sec: OrderFlowTimeframeSec; label: string }> = [
 ];
 
 const ROW_COUNT_OPTIONS = [32, 48, 64, 80] as const;
+const BAR_COUNT_OPTIONS = [6, 8] as const;
 
 function regimeTone(regime: OrderFlowRegime): { text: string; bg: string } {
   if (regime === 'AGGRESSIVE_BUYING' || regime === 'BULLISH_ABSORPTION') {
@@ -84,11 +86,15 @@ export function OrderFlowView({ isDark, onOpenChart }: OrderFlowViewProps) {
   const [timeframeSec, setTimeframeSec] = useState<OrderFlowTimeframeSec>(60);
   const [tickSize, setTickSize] = useState<number>(10);
   const [maxPriceRows, setMaxPriceRows] = useState<number>(48);
+  const [maxBars, setMaxBars] = useState<number>(8);
   const [isLivePoll, setIsLivePoll] = useState<boolean>(true);
   const [tapeMode, setTapeMode] = useState<'all' | 'whales'>('all');
 
   const [data, setData] = useState<OrderFlowResponse | null>(null);
-  const [contextCandles, setContextCandles] = useState<VcpCandleLike[]>([]);
+  const [contextFeed, setContextFeed] = useState<{
+    tfSec: OrderFlowTimeframeSec;
+    candles: VcpCandleLike[];
+  }>({ tfSec: 60, candles: [] });
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const inflightRef = useRef(false);
@@ -129,28 +135,34 @@ export function OrderFlowView({ isDark, onOpenChart }: OrderFlowViewProps) {
     setTickSize(defaultStep);
     setTimeframeSec(nextKey === 'XAUUSD' ? 15 : 60);
     setData(null);
-    setContextCandles([]);
+    setContextFeed({ tfSec: nextKey === 'XAUUSD' ? 15 : 60, candles: [] });
     setLoading(true);
   };
 
-  // Fetch real live OHLCV candles matching selected bar timeframe (aggregate 4x 1H for 4H)
+  // Fetch real live OHLCV candles matching selected bar timeframe (aggregate 3x 1m for 3m, 4x 1H for 4H)
   const vcpTimeframeLabel =
-    timeframeSec === 900
-      ? '15m'
-      : timeframeSec === 3600
-        ? '1H'
-        : timeframeSec === 14400
-          ? '4H'
-          : '5m';
+    timeframeSec === 60
+      ? '1m'
+      : timeframeSec === 180
+        ? '3m'
+        : timeframeSec === 900
+          ? '15m'
+          : timeframeSec === 3600
+            ? '1H'
+            : timeframeSec === 14400
+              ? '4H'
+              : '5m';
 
   useEffect(() => {
     let cancelled = false;
     const apiTf =
-      timeframeSec === 900
-        ? '15m'
-        : timeframeSec === 3600 || timeframeSec === 14400
-          ? '1H'
-          : '5m';
+      timeframeSec === 60 || timeframeSec === 180
+        ? '1m'
+        : timeframeSec === 900
+          ? '15m'
+          : timeframeSec === 3600 || timeframeSec === 14400
+            ? '1H'
+            : '5m';
     const loadContextCandles = async () => {
       try {
         let url = '';
@@ -168,8 +180,10 @@ export function OrderFlowView({ isDark, onOpenChart }: OrderFlowViewProps) {
           const nextCandles =
             timeframeSec === 14400
               ? aggregateCandlesByFactor(json.candles, 4)
-              : json.candles;
-          setContextCandles(nextCandles);
+              : timeframeSec === 180
+                ? aggregateCandlesByFactor(json.candles, 3)
+                : json.candles;
+          setContextFeed({ tfSec: timeframeSec, candles: nextCandles });
         }
       } catch {
         // Non-blocking: VCP will fall back cleanly to live footprint bars once >=6 accumulate
@@ -197,17 +211,22 @@ export function OrderFlowView({ isDark, onOpenChart }: OrderFlowViewProps) {
     return () => window.clearInterval(id);
   }, [isLivePoll, fetchOrderFlow]);
 
+  const activeContextCandles =
+    contextFeed.tfSec === timeframeSec ? contextFeed.candles : [];
+
   const report = useMemo(
     () =>
       buildOrderFlowReport(data?.trades ?? [], data?.orderBook ?? null, {
         timeframeSec,
         tickSize,
         imbalanceRatio: 3,
-        maxBars: 14,
+        maxBars,
         maxPriceRows,
-        contextCandles,
+        contextCandles: activeContextCandles,
+        footprintContextCandles:
+          timeframeSec >= 60 ? activeContextCandles : undefined,
       }),
-    [data, timeframeSec, tickSize, maxPriceRows, contextCandles],
+    [data, timeframeSec, tickSize, maxBars, maxPriceRows, activeContextCandles],
   );
 
   const rTone = regimeTone(report.summary.regime);
@@ -320,6 +339,23 @@ export function OrderFlowView({ isDark, onOpenChart }: OrderFlowViewProps) {
                 className="px-2 py-1 text-xs font-mono-num font-medium rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
               >
                 {ROW_COUNT_OPTIONS.map((count) => (
+                  <option key={count} value={count}>
+                    {count}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            {/* Footprint Bar Cluster Window (6-8 bars) */}
+            <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              <span>Bars</span>
+              <select
+                aria-label="Footprint bar cluster count"
+                value={maxBars}
+                onChange={(e) => setMaxBars(Number(e.target.value))}
+                className="px-2 py-1 text-xs font-mono-num font-medium rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+              >
+                {BAR_COUNT_OPTIONS.map((count) => (
                   <option key={count} value={count}>
                     {count}
                   </option>
@@ -484,6 +520,15 @@ export function OrderFlowView({ isDark, onOpenChart }: OrderFlowViewProps) {
 
           {/* Centerpiece Footprint Cluster Chart (with printed VCP Entry / SL / Exit markers) */}
           <FootprintChart
+            report={report}
+            label={assetMeta.label}
+            unit={data.unit}
+            lastPrice={data.lastPrice}
+            isDark={isDark}
+          />
+
+          {/* Proportional Volume / Delta Bubble Chart for Footprint Clusters */}
+          <FootprintBubbleChart
             report={report}
             label={assetMeta.label}
             unit={data.unit}

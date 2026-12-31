@@ -42,6 +42,7 @@ export interface FootprintBar {
   buyImbalances: number;
   sellImbalances: number;
   levels: FootprintLevel[]; // Sorted high price -> low price
+  isContextCandle?: boolean; // Real historical OHLCV bar predating live tick capture (no fabricated Bid x Ask)
 }
 
 export interface VolumeProfileRow {
@@ -281,6 +282,18 @@ export interface BuildOrderFlowOptions {
   maxBars?: number;
   maxPriceRows?: number;
   contextCandles?: VcpCandleLike[];
+  footprintContextCandles?: VcpCandleLike[];
+}
+
+function normalizeCandleTimeSec(time: number | string | undefined): number | null {
+  if (typeof time === 'number' && Number.isFinite(time)) {
+    return time > 1e12 ? Math.floor(time / 1000) : Math.floor(time);
+  }
+  if (typeof time === 'string') {
+    const parsed = Date.parse(time);
+    if (Number.isFinite(parsed)) return Math.floor(parsed / 1000);
+  }
+  return null;
 }
 
 export function buildOrderFlowReport(
@@ -292,9 +305,10 @@ export function buildOrderFlowReport(
     timeframeSec,
     tickSize,
     imbalanceRatio = 3,
-    maxBars = 14,
+    maxBars = 8,
     maxPriceRows = 48,
     contextCandles,
+    footprintContextCandles,
   } = options;
 
   const bookMetrics = computeOrderFlowBookMetrics(orderBook);
@@ -533,15 +547,80 @@ export function buildOrderFlowReport(
     });
   }
 
-  const visibleBars = fullBars.slice(-maxBars);
-  for (const b of visibleBars) {
+  const liveVisibleBars = fullBars.slice(-maxBars);
+  for (const b of liveVisibleBars) {
     buyImbalanceTotal += b.buyImbalances;
     sellImbalanceTotal += b.sellImbalances;
   }
 
-  // Build aligned price ladder from visible bars (keep top active rows centered near latest price)
+  // Keep 6-8 bar cluster context by prepending real OHLCV candles predating the live tick buffer
+  let visibleBars: FootprintBar[] = liveVisibleBars;
+  if (
+    liveVisibleBars.length < maxBars &&
+    Array.isArray(footprintContextCandles) &&
+    footprintContextCandles.length > 0
+  ) {
+    const earliestLiveTs = liveVisibleBars[0]?.bucketTs ?? Infinity;
+    const needed = maxBars - liveVisibleBars.length;
+    const seenBuckets = new Set<number>(liveVisibleBars.map((b) => b.bucketTs));
+    const priorCandles: FootprintBar[] = [];
+
+    const normalized = footprintContextCandles
+      .map((c) => {
+        const tsSec = normalizeCandleTimeSec(c.time);
+        if (
+          tsSec === null ||
+          !Number.isFinite(c.open) ||
+          !Number.isFinite(c.high) ||
+          !Number.isFinite(c.low) ||
+          !Number.isFinite(c.close) ||
+          c.high < c.low
+        ) {
+          return null;
+        }
+        const bucketTs = Math.floor(tsSec / timeframeSec) * timeframeSec;
+        return { bucketTs, candle: c };
+      })
+      .filter((x): x is { bucketTs: number; candle: VcpCandleLike } => x !== null)
+      .sort((a, b) => a.bucketTs - b.bucketTs);
+
+    for (const item of normalized) {
+      if (item.bucketTs >= earliestLiveTs || seenBuckets.has(item.bucketTs)) continue;
+      seenBuckets.add(item.bucketTs);
+      priorCandles.push({
+        bucketTs: item.bucketTs,
+        label: formatBucketLabel(item.bucketTs, timeframeSec),
+        open: item.candle.open,
+        high: item.candle.high,
+        low: item.candle.low,
+        close: item.candle.close,
+        volume:
+          typeof item.candle.volume === 'number' && Number.isFinite(item.candle.volume)
+            ? Math.max(0, item.candle.volume)
+            : 0,
+        buyVolume: 0,
+        sellVolume: 0,
+        delta: 0,
+        cvd: 0,
+        tradeCount: 0,
+        pocPrice: 0,
+        pocVolume: 0,
+        maxCellVolume: 0,
+        buyImbalances: 0,
+        sellImbalances: 0,
+        levels: [],
+        isContextCandle: true,
+      });
+    }
+
+    if (priorCandles.length > 0) {
+      visibleBars = [...priorCandles.slice(-needed), ...liveVisibleBars];
+    }
+  }
+
+  // Build aligned price ladder strictly from live tick bars so distant historical candles never dilute active rows
   const ladderSet = new Set<number>();
-  for (const b of visibleBars) {
+  for (const b of liveVisibleBars) {
     for (const l of b.levels) ladderSet.add(l.price);
   }
   let priceLadder = Array.from(ladderSet).sort((a, b) => b - a);

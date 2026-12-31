@@ -2201,11 +2201,11 @@ app.get('/api/market/orderflow', async (req, res) => {
     );
     mergeTradesIntoBuffer(state, recentTrades);
 
-    // On first cold fetch, backfill 6 pages (~600 more trades) for instant multi-bar Footprint history
+    // On first cold fetch, backfill 10 pages (~1000 more trades) for instant multi-bar Footprint history
     if (!state.backfilled && state.trades.length > 0) {
       state.backfilled = true;
       let afterId = state.trades[0]?.id;
-      for (let page = 0; page < 6 && afterId; page++) {
+      for (let page = 0; page < 10 && afterId; page++) {
         try {
           const histRes = await fetch(
             `https://www.okx.com/api/v5/market/history-trades?instId=${encodeURIComponent(meta.instId)}&limit=100&after=${encodeURIComponent(afterId)}`,
@@ -2239,7 +2239,7 @@ app.get('/api/market/orderflow', async (req, res) => {
       source: 'okx_live_trades',
       fetchedAt: Date.now(),
       lastPrice,
-      trades: state.trades.slice(-2500),
+      trades: state.trades.slice(-4000),
       bufferedTradeCount: state.trades.length,
       orderBook,
     };
