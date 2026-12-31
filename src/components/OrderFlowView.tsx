@@ -92,12 +92,34 @@ function formatUsdCompact(val: number): string {
 interface OrderFlowViewProps {
   isDark: boolean;
   onOpenChart: (tvSymbol: string) => void;
+  initialInstrument?: OrderFlowInstrumentKey;
+  initialTimeframeSec?: OrderFlowTimeframeSec;
+  jumpNonce?: number;
 }
 
-export function OrderFlowView({ isDark, onOpenChart }: OrderFlowViewProps) {
-  const [selectedKey, setSelectedKey] = useState<OrderFlowInstrumentKey>('BTC-FUT');
-  const [timeframeSec, setTimeframeSec] = useState<OrderFlowTimeframeSec>(60);
-  const [tickSize, setTickSize] = useState<number>(10);
+export function OrderFlowView({
+  isDark,
+  onOpenChart,
+  initialInstrument,
+  initialTimeframeSec,
+  jumpNonce,
+}: OrderFlowViewProps) {
+  const [selectedKey, setSelectedKey] = useState<OrderFlowInstrumentKey>(
+    initialInstrument ?? 'BTC-FUT',
+  );
+  const [timeframeSec, setTimeframeSec] = useState<OrderFlowTimeframeSec>(
+    initialTimeframeSec ?? (initialInstrument === 'XAUUSD' ? 15 : 60),
+  );
+  const [tickSize, setTickSize] = useState<number>(() =>
+    getDefaultTickStep(
+      initialInstrument ?? 'BTC-FUT',
+      (initialInstrument ?? 'BTC-FUT').startsWith('BTC')
+        ? 51000
+        : (initialInstrument ?? 'BTC-FUT').startsWith('ETH')
+          ? 2600
+          : 3560,
+    ),
+  );
   const [maxPriceRows, setMaxPriceRows] = useState<number>(48);
   const [maxBars, setMaxBars] = useState<number>(8);
   const [isLivePoll, setIsLivePoll] = useState<boolean>(true);
@@ -235,6 +257,28 @@ export function OrderFlowView({ isDark, onOpenChart }: OrderFlowViewProps) {
     setContextFeed({ tfSec: nextKey === 'XAUUSD' ? 15 : 60, candles: [] });
     setLoading(true);
   };
+
+  // Support deep jumps from ActiveSetupsBar or CommandPalette
+  useEffect(() => {
+    if (!jumpNonce || !initialInstrument) return;
+    if (initialInstrument !== selectedKey) {
+      setSelectedKey(initialInstrument);
+      activeKeyRef.current = initialInstrument;
+      tradesRef.current = { key: initialInstrument, newestTs: 0, count: 0, wasBackfilling: false };
+      const defaultStep = getDefaultTickStep(
+        initialInstrument,
+        initialInstrument.startsWith('BTC') ? 51000 : initialInstrument.startsWith('ETH') ? 2600 : 3560,
+      );
+      setTickSize(defaultStep);
+      setData(null);
+      setLoading(true);
+    }
+    if (initialTimeframeSec) {
+      setTimeframeSec(initialTimeframeSec);
+      setContextFeed({ tfSec: initialTimeframeSec, candles: [] });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [jumpNonce]);
 
   // Fetch real live OHLCV candles matching selected bar timeframe (aggregate 3x 1m for 3m, 4x 1H for 4H)
   const vcpTimeframeLabel =
@@ -377,52 +421,53 @@ export function OrderFlowView({ isDark, onOpenChart }: OrderFlowViewProps) {
   );
 
   return (
-    <div className="space-y-4">
-      {/* Header & Controls Toolbar */}
-      <div className="space-y-2.5 pb-3 border-b border-slate-200 dark:border-slate-800">
+    <div className="space-y-3">
+      {/* Compact Header & Controls Toolbar (single-elevation, zero duplicate global refresh) */}
+      <div className="space-y-2 pb-2.5 border-b border-slate-200 dark:border-slate-800">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-          <div>
-            <h1 className="text-lg font-semibold tracking-tight text-slate-900 dark:text-white">
-              Live Order Flow &amp; Footprint Desk
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 min-w-0">
+            <h1 className="text-base font-semibold tracking-tight text-slate-900 dark:text-white whitespace-nowrap">
+              Order Flow &amp; Footprint
             </h1>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+            <span className="text-xs text-slate-500 dark:text-slate-400 truncate">
               {data?.source === 'swissquote_fx_spot'
-                ? 'Live XAU/USD FX Spot LP BBO ticks (Swissquote) · Bid × Ask Tick-Rule Footprint, Cumulative Delta (CVD) & Multi-LP Ladder'
-                : 'Real executed exchange trades · Bid × Ask Footprint clusters, Cumulative Delta (CVD), diagonal imbalances, DOM walls & whale tape'}
+                ? 'Swissquote FX Spot BBO · Tick-Rule Footprint & CVD'
+                : 'OKX live trades · Bid × Ask Footprint, CVD & DOM'}
               {data?.backfilling && report.bars.filter((b) => !b.isContextCandle).length < maxBars && (
                 <span className="ml-2 text-blue-600 dark:text-blue-400 font-medium">
-                  · Syncing live history for {maxBars} bars…
+                  · Syncing {maxBars} bars…
                 </span>
               )}
-            </p>
+            </span>
           </div>
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setIsLivePoll((v) => !v)}
               aria-pressed={isLivePoll}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap ${
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md border transition-colors whitespace-nowrap ${
                 isLivePoll
-                  ? 'border-emerald-500/45 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                  ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
                   : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] text-slate-600 dark:text-slate-300'
               }`}
             >
-              {isLivePoll ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+              {isLivePoll ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
               {isLivePoll ? 'Live 2.5s' : 'Paused'}
             </button>
             <button
               type="button"
               onClick={() => void fetchOrderFlow(true, false)}
               disabled={loading}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] text-slate-700 dark:text-slate-200 hover:border-slate-400 dark:hover:border-slate-600 transition-colors disabled:opacity-50 whitespace-nowrap"
+              aria-label="Force sync order flow feed"
+              title="Force sync order flow feed"
+              className="p-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] text-slate-600 dark:text-slate-300 hover:border-slate-400 dark:hover:border-slate-600 transition-colors disabled:opacity-50"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-              Refresh
             </button>
             <button
               type="button"
               onClick={() => onOpenChart(assetMeta.tvSymbol)}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md border border-blue-500/40 bg-blue-500/10 text-blue-700 dark:text-blue-300 hover:bg-blue-500/15 transition-colors whitespace-nowrap"
+              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md border border-blue-500/40 bg-blue-500/10 text-blue-700 dark:text-blue-300 hover:bg-blue-500/15 transition-colors whitespace-nowrap"
             >
               TradingView
               <ArrowUpRight className="w-3.5 h-3.5" />

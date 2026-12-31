@@ -35,6 +35,10 @@ import { ScreenerTable } from './components/ScreenerTable';
 import { SectorHeatmap } from './components/SectorHeatmap';
 import { SmartMoneyView } from './components/SmartMoneyView';
 import { ToastStack } from './components/ToastStack';
+import { ActiveSetupsBar } from './components/ActiveSetupsBar';
+import { CommandPalette } from './components/CommandPalette';
+import type { OrderFlowInstrumentKey } from './types/market';
+import type { OrderFlowTimeframeSec } from './utils/orderFlowAnalytics';
 import { auth, signInWithGoogle, signOutUser } from './firebase';
 import {
   clearAlertHistoryBatch,
@@ -404,6 +408,12 @@ export default function App() {
 
   const [market, setMarket] = useState<MarketCode>('US');
   const [navSection, setNavSection] = useState<NavSection>('screener');
+  const [commandOpen, setCommandOpen] = useState(false);
+  const [orderFlowJump, setOrderFlowJump] = useState<{
+    inst: OrderFlowInstrumentKey;
+    tfSec?: OrderFlowTimeframeSec;
+    nonce: number;
+  }>({ inst: 'BTC-FUT', nonce: 0 });
   const [theme, setTheme] = useState<'dark' | 'light'>(persisted.theme ?? 'dark');
   const [viewMode, setViewMode] = useState<AppViewMode>(() => loadViewMode());
   const [isNarrowScreen, setIsNarrowScreen] = useState<boolean>(() =>
@@ -597,6 +607,18 @@ export default function App() {
     if (theme === 'dark') root.classList.add('dark');
     else root.classList.remove('dark');
   }, [theme]);
+
+  // Global keyboard shortcut: Cmd/Ctrl + K opens Command Palette
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   // Track narrow phone Chrome viewport (<640px)
   useEffect(() => {
@@ -3101,69 +3123,80 @@ export default function App() {
             );
           })()}
 
-          {/* Live XAU/USD Spot Quick-Jump into XAU/USD TradingView Chart */}
-          <button
-            type="button"
-            onClick={() => {
-              setTvSymbol('OANDA:XAUUSD');
-              setNavSection('charts');
-            }}
-            title="Open live XAU/USD TradingView chart"
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-xs transition-colors whitespace-nowrap shrink-0 ${
-              navSection === 'charts' && tvSymbol === 'OANDA:XAUUSD'
-                ? 'border-amber-500/60 bg-amber-500/12 text-amber-700 dark:text-amber-300'
-                : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] text-slate-700 dark:text-slate-200 hover:border-amber-500/50'
-            }`}
-          >
-            <span className="font-semibold text-amber-600 dark:text-amber-400">XAU/USD</span>
-            <span className="font-mono-num font-semibold">
-              {xauData?.spot ? `$${xauData.spot.price.toFixed(2)}` : 'Live Spot'}
-            </span>
-            {xauData?.spot && (
-              <span
-                className={`font-mono-num text-[11px] font-medium ${
-                  xauData.spot.changePct >= 0
-                    ? 'text-emerald-600 dark:text-emerald-400'
-                    : 'text-rose-600 dark:text-rose-400'
-                }`}
-              >
-                {formatSignedPct(xauData.spot.changePct)}
+          {/* Clean unboxed institutional live quotes with subtle separators */}
+          <div className="hidden sm:flex items-center gap-3 pl-2 ml-1 border-l border-slate-200 dark:border-slate-800">
+            <button
+              type="button"
+              onClick={() => {
+                setTvSymbol('OANDA:XAUUSD');
+                setNavSection('charts');
+              }}
+              title="Open live XAU/USD TradingView chart"
+              className={`inline-flex items-center gap-1.5 text-xs transition-colors whitespace-nowrap shrink-0 hover:underline decoration-amber-500/60 underline-offset-4 ${
+                navSection === 'charts' && tvSymbol === 'OANDA:XAUUSD'
+                  ? 'text-amber-600 dark:text-amber-300'
+                  : 'text-slate-700 dark:text-slate-200'
+              }`}
+            >
+              <span className="font-semibold text-amber-600 dark:text-amber-400">XAU/USD</span>
+              <span className="font-mono-num font-semibold">
+                {xauData?.spot ? `$${xauData.spot.price.toFixed(2)}` : 'Spot'}
               </span>
-            )}
-          </button>
-
-          {/* Live BTC/ETH Spot & Futures Quick-Jump into Crypto Desk */}
-          <button
-            type="button"
-            onClick={() => setNavSection('crypto')}
-            title="Open live BTC & ETH Spot + Perpetual Futures Desk & 10-layer DOM"
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-xs transition-colors whitespace-nowrap shrink-0 ${
-              navSection === 'crypto'
-                ? 'border-blue-500/60 bg-blue-500/12 text-blue-700 dark:text-blue-300'
-                : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] text-slate-700 dark:text-slate-200 hover:border-blue-500/50'
-            }`}
-          >
-            <span className="font-semibold text-blue-600 dark:text-blue-400">BTC/USD</span>
-            <span className="font-mono-num font-semibold">
-              {cryptoData?.btcFutures
-                ? `$${cryptoData.btcFutures.price.toLocaleString('en-US', { maximumFractionDigits: 0 })}`
-                : 'Spot & Fut'}
-            </span>
-            {cryptoData?.btcFutures && (
-              <span
-                className={`font-mono-num text-[11px] font-medium ${
-                  cryptoData.btcFutures.changePct >= 0
-                    ? 'text-emerald-600 dark:text-emerald-400'
-                    : 'text-rose-600 dark:text-rose-400'
-                }`}
-              >
-                {formatSignedPct(cryptoData.btcFutures.changePct)}
+              {xauData?.spot && (
+                <span
+                  className={`font-mono-num text-[11px] font-medium ${
+                    xauData.spot.changePct >= 0
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : 'text-rose-600 dark:text-rose-400'
+                  }`}
+                >
+                  {formatSignedPct(xauData.spot.changePct)}
+                </span>
+              )}
+            </button>
+            <span className="text-slate-300 dark:text-slate-700" aria-hidden="true">·</span>
+            <button
+              type="button"
+              onClick={() => setNavSection('crypto')}
+              title="Open live BTC & ETH Spot + Perpetual Futures Desk & 10-layer DOM"
+              className={`inline-flex items-center gap-1.5 text-xs transition-colors whitespace-nowrap shrink-0 hover:underline decoration-blue-500/60 underline-offset-4 ${
+                navSection === 'crypto'
+                  ? 'text-blue-600 dark:text-blue-300'
+                  : 'text-slate-700 dark:text-slate-200'
+              }`}
+            >
+              <span className="font-semibold text-blue-600 dark:text-blue-400">BTC/USD</span>
+              <span className="font-mono-num font-semibold">
+                {cryptoData?.btcFutures
+                  ? `$${cryptoData.btcFutures.price.toLocaleString('en-US', { maximumFractionDigits: 0 })}`
+                  : 'Perp'}
               </span>
-            )}
-          </button>
+              {cryptoData?.btcFutures && (
+                <span
+                  className={`font-mono-num text-[11px] font-medium ${
+                    cryptoData.btcFutures.changePct >= 0
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : 'text-rose-600 dark:text-rose-400'
+                  }`}
+                >
+                  {formatSignedPct(cryptoData.btcFutures.changePct)}
+                </span>
+              )}
+            </button>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center justify-between md:justify-end gap-1.5 sm:gap-2">
+          <button
+            type="button"
+            onClick={() => setCommandOpen(true)}
+            title="Open quick command palette (Cmd/Ctrl + K)"
+            className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-slate-300/80 dark:border-slate-700 bg-white dark:bg-[#0F1725] text-xs text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:border-slate-400 dark:hover:border-slate-600 transition-colors whitespace-nowrap shrink-0"
+          >
+            <Search className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Jump</span>
+            <span className="font-mono-num text-[10.5px] opacity-75">⌘K</span>
+          </button>
           <div className="flex items-center gap-1.5 sm:gap-2 text-xs text-slate-500 dark:text-slate-400">
             <button
               type="button"
@@ -3267,6 +3300,14 @@ export default function App() {
           </div>
         </div>
       </div>
+
+      {/* Confirmed-Only Cross-Desk Locked Setup Strip (renders 0px when empty) */}
+      <ActiveSetupsBar
+        onOpenSetup={(inst, tfSec) => {
+          setOrderFlowJump({ inst, tfSec, nonce: Date.now() });
+          handleNavChange('orderflow');
+        }}
+      />
 
       {/* One-time banner to migrate guest local trades into a fresh Google account */}
       {user && !cloudHasExistingData && localImportableCount > 0 && !importBannerDismissed && (
@@ -3482,6 +3523,9 @@ export default function App() {
         {navSection === 'orderflow' && (
           <OrderFlowView
             isDark={isDark}
+            initialInstrument={orderFlowJump.inst}
+            initialTimeframeSec={orderFlowJump.tfSec}
+            jumpNonce={orderFlowJump.nonce}
             onOpenChart={(symbol) => {
               setTvSymbol(symbol);
               setNavSection('charts');
@@ -4018,6 +4062,27 @@ export default function App() {
         toasts={toasts}
         onDismiss={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))}
         onViewChart={handleViewChartForSymbol}
+      />
+
+      {/* Keyboard-First Quick Command Palette (Cmd/Ctrl + K) */}
+      <CommandPalette
+        open={commandOpen}
+        onClose={() => setCommandOpen(false)}
+        onNavigate={(nav) => handleNavChange(nav as NavSection)}
+        onOpenOrderFlowInstrument={(inst) => {
+          setOrderFlowJump({ inst, nonce: Date.now() });
+          handleNavChange('orderflow');
+        }}
+        onOpenChart={(symbol) => {
+          setTvSymbol(symbol);
+          setNavSection('charts');
+        }}
+        onAction={(key) => {
+          if (key === 'new_alert') handleOpenAlertModal(activeChartStock.symbol);
+          else if (key === 'toggle_theme') handleToggleTheme();
+          else if (key === 'toggle_phone') handleTogglePhoneView();
+          else if (key === 'refresh') void fetchLiveQuotes(market, true);
+        }}
       />
     </div>
   );

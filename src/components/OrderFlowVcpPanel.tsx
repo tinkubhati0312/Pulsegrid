@@ -1,5 +1,15 @@
 import { useState } from 'react';
-import { Check, Copy, AlertTriangle, CheckCircle2, MinusCircle, Lock, X } from 'lucide-react';
+import {
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  AlertTriangle,
+  CheckCircle2,
+  MinusCircle,
+  Lock,
+  X,
+} from 'lucide-react';
 import {
   formatFlowPrice,
   formatFlowVolume,
@@ -85,6 +95,7 @@ export function OrderFlowVcpPanel({
   onDismissClosed,
 }: OrderFlowVcpPanelProps) {
   const [copied, setCopied] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
 
   // When a confirmed entry is locked, it remains displayed with its original Entry / SL / TP1 / TP2
   // until SL or TP2 hits — even if live price pulls back or liveVcp temporarily unconfirms.
@@ -258,7 +269,7 @@ export function OrderFlowVcpPanel({
             <button
               type="button"
               onClick={() => void handleCopyLevels()}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 min-h-[34px] text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0B111C] text-slate-700 dark:text-slate-200 hover:border-blue-500/60 hover:text-blue-600 dark:hover:text-blue-300 transition-colors whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 min-h-[32px] text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0B111C] text-slate-700 dark:text-slate-200 hover:border-blue-500/60 hover:text-blue-600 dark:hover:text-blue-300 transition-colors whitespace-nowrap"
             >
               {copied ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
               {copied ? 'Copied' : 'Copy Levels'}
@@ -269,16 +280,30 @@ export function OrderFlowVcpPanel({
               type="button"
               onClick={onClearLocked}
               title="Unlock and clear this tracked setup"
-              className="inline-flex items-center gap-1 px-2 py-1.5 min-h-[34px] text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0B111C] text-slate-500 dark:text-slate-400 hover:border-rose-500/50 hover:text-rose-600 dark:hover:text-rose-400 transition-colors whitespace-nowrap"
+              className="inline-flex items-center gap-1 px-2 py-1.5 min-h-[32px] text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0B111C] text-slate-500 dark:text-slate-400 hover:border-rose-500/50 hover:text-rose-600 dark:hover:text-rose-400 transition-colors whitespace-nowrap"
             >
               <X className="w-3.5 h-3.5" />
               Clear
             </button>
           )}
+          <button
+            type="button"
+            onClick={() => setDetailsOpen((v) => !v)}
+            aria-expanded={detailsOpen}
+            className="inline-flex items-center gap-1 px-2.5 py-1 min-h-[30px] text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0B111C] text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap"
+          >
+            <span>{detailsOpen ? 'Hide details' : 'Details'}</span>
+            {detailsOpen ? (
+              <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
+            ) : (
+              <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+            )}
+          </button>
         </div>
       </div>
 
-      {/* Body */}
+      {/* Body — auto-expanded when confirmed/locked or recently closed; collapsed by default when idle to keep Footprint chart above the fold */}
+      {(hasActivePlan || detailsOpen || (!lockedEntry && Boolean(lastClosed))) && (
       <div className="p-4 space-y-4">
         {/* Recently closed notice when a previously locked entry hit SL or TP2 */}
         {!lockedEntry && lastClosed && (
@@ -413,8 +438,8 @@ export function OrderFlowVcpPanel({
           </div>
         )}
 
-        {/* Contraction Sequence + Order Flow Confluence */}
-        {displayedContractions.length > 0 && (
+        {/* Contraction Sequence + Order Flow Confluence (on-demand Details toggle to keep Footprint chart above the fold) */}
+        {detailsOpen && displayedContractions.length > 0 && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
             {/* Contraction Waves T1 -> T2 -> T3 -> T4 */}
             <div className="lg:col-span-6 space-y-2">
@@ -508,8 +533,8 @@ export function OrderFlowVcpPanel({
           </div>
         )}
 
-        {/* Narrative Read + Trigger/Invalidation Footer (Locked / Confirmed setups only) */}
-        {hasActivePlan && (
+        {/* Narrative Read + Trigger/Invalidation Footer (shown when Details expanded) */}
+        {detailsOpen && hasActivePlan && (
           <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800/70 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2 text-[11.5px]">
             <p className="text-slate-600 dark:text-slate-300 leading-relaxed max-w-3xl">
               {displayedExplanation}
@@ -525,6 +550,7 @@ export function OrderFlowVcpPanel({
           </div>
         )}
       </div>
+      )}
     </section>
   );
 }

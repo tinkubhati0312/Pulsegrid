@@ -427,10 +427,19 @@ export function loadLockedEntryStore(): LockedEntryStore {
   }
 }
 
+export const LOCKED_ENTRY_EVENT = 'lo:locked-entry-change';
+
 export function saveLockedEntryStore(store: LockedEntryStore): void {
   if (typeof window === 'undefined' || !window.localStorage) return;
   try {
     window.localStorage.setItem(LOCKED_FOOTPRINT_STORAGE_KEY, JSON.stringify(store));
+    const dispatch = () => {
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent(LOCKED_ENTRY_EVENT));
+      }
+    };
+    if (typeof queueMicrotask === 'function') queueMicrotask(dispatch);
+    else window.setTimeout(dispatch, 0);
   } catch {
     // Ignore storage quota or restricted iframe errors
   }

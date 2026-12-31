@@ -34,12 +34,11 @@ export function IntradayBoostBar({
 
   const renderList = (
     title: string,
-    subtitle: string,
     items: StockQuote[],
     isBull: boolean,
   ) => (
-    <div className="bg-white dark:bg-[#0F1725] border border-slate-200/90 dark:border-slate-800/90 rounded-lg overflow-hidden shadow-2xs">
-      <div className="px-4 py-2.5 border-b border-slate-200/80 dark:border-slate-800/80 bg-slate-50/80 dark:bg-[#0A101B] flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
+    <div className="bg-white dark:bg-[#0F1725] border border-slate-200/90 dark:border-slate-800/90 rounded-lg overflow-hidden flex flex-col">
+      <div className="px-4 py-2.5 border-b border-slate-200/80 dark:border-slate-800/80 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
         <div className="flex items-center gap-1.5 min-w-0">
           {isBull ? (
             <ArrowUpRight className="w-4 h-4 text-emerald-500 shrink-0" aria-hidden="true" />
@@ -50,8 +49,8 @@ export function IntradayBoostBar({
             {title}
           </h3>
         </div>
-        <span className="text-[11px] text-slate-500 dark:text-slate-400 shrink-0">
-          {subtitle}
+        <span className="text-[11px] font-mono-num text-slate-500 dark:text-slate-400 shrink-0">
+          {items.length} of 5 · by R-Factor
         </span>
       </div>
 
@@ -129,20 +128,10 @@ export function IntradayBoostBar({
   return (
     <section
       aria-label="Intraday boost R-Factor leaders"
-      className="grid grid-cols-1 lg:grid-cols-2 gap-4"
+      className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start"
     >
-      {renderList(
-        'Intraday Boost · Bullish R-Factor Leaders',
-        'Top 5 advancing by R-Factor',
-        bullish,
-        true,
-      )}
-      {renderList(
-        'Intraday Boost · Bearish R-Factor Movers',
-        'Top 5 declining by R-Factor',
-        bearish,
-        false,
-      )}
+      {renderList('Bullish R-Factor Leaders', bullish, true)}
+      {renderList('Bearish R-Factor Movers', bearish, false)}
     </section>
   );
 }
