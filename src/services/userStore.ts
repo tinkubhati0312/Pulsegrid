@@ -293,7 +293,7 @@ export async function ensureUserProfile(
         displayName,
         email,
         photoURL,
-        market: defaults.market,
+        market: 'US',
         theme: defaults.theme,
         soundEnabled: Boolean(defaults.soundEnabled),
         watchlist: sanitizeWatchlist(defaults.watchlist),
@@ -352,7 +352,7 @@ export function subscribeUserAccount(
         displayName: d.displayName ?? 'Trader',
         email: d.email ?? '',
         photoURL: d.photoURL ?? '',
-        market: d.market === 'US' ? 'US' : 'NSE',
+        market: 'US',
         theme: d.theme === 'light' ? 'light' : 'dark',
         soundEnabled: Boolean(d.soundEnabled),
         watchlist: Array.isArray(d.watchlist) ? d.watchlist : [],
@@ -831,7 +831,7 @@ export async function migrateLocalDataToAccount(
   const path = `users/${uid}`;
   try {
     await updateDoc(doc(db, 'users', uid), {
-      market: local.market,
+      market: 'US',
       theme: local.theme,
       soundEnabled: Boolean(local.soundEnabled),
       watchlist: sanitizeWatchlist(local.watchlist),

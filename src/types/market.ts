@@ -2,7 +2,7 @@ export type MarketCode = 'NSE' | 'US';
 
 export type Timeframe = '1m' | '5m' | '15m' | '1H' | '1D';
 
-export type NavSection = 'screener' | 'autopilot' | 'pnl' | 'oi' | 'gold' | 'crypto' | 'charts' | 'sectors' | 'alerts' | 'watchlist';
+export type NavSection = 'screener' | 'autopilot' | 'pnl' | 'gold' | 'crypto' | 'charts' | 'sectors' | 'alerts' | 'watchlist';
 
 export type ScannerPreset =
   | 'top5'

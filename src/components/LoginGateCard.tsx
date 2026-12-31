@@ -1,7 +1,7 @@
 import { Lock, ArrowLeft, ShieldCheck } from 'lucide-react';
 
 interface LoginGateCardProps {
-  feature: 'autopilot' | 'pnl' | 'oi';
+  feature: 'autopilot' | 'pnl';
   signingIn: boolean;
   authError: string | null;
   onSignIn: () => void;
@@ -15,21 +15,11 @@ const FEATURE_COPY: Record<
   autopilot: {
     title: 'Sign in to unlock Auto-Pilot',
     subtitle:
-      'Auto-Pilot Equities F&O, Gold Futures, and XAUUSD Spot paper trading requires a Google account so your rules, open positions, and trade journal stay synced to you.',
+      'Auto-Pilot US Equities, Gold Futures, XAUUSD Spot, and Crypto paper trading requires a Google account so your rules, open positions, and trade journal stay synced to you.',
     points: [
-      'Automated Equities F&O, Gold Futures (MGC / GC) & XAUUSD Spot engine',
+      'Automated US Equities, Gold Futures (MGC / GC), XAUUSD Spot & BTC/ETH engine',
       'Per-user cloud trade journal & P&L tracking',
       'Risk controls, 10-layer DOM guards & live MTM updates',
-    ],
-  },
-  oi: {
-    title: 'Sign in to unlock OI Pulse',
-    subtitle:
-      'Live NSE Change in OI, Option Chain walls, and institutional buildup signals are available to signed-in members.',
-    points: [
-      'Real-time NSE Call/Put OI & Change in OI chart',
-      'PCR, Max Pain & key support/resistance walls',
-      'Long/Short buildup detection across F&O strikes',
     ],
   },
   pnl: {

@@ -185,7 +185,6 @@ describe('computeGoldSentiment & computeNewsSentimentScore', () => {
       makeAsset('GDX', 52.0, 3.0, 'positive'),
       makeAsset('^VIX', 19.5, 6.0, 'safe_haven'),
       makeAsset('CL=F', 74.0, 1.5, 'inflation'),
-      makeAsset('INR=X', 85.0, 0.1, 'fx'),
     ];
     const book = buildGoldOrderBook(
       'binance',
@@ -219,7 +218,7 @@ describe('computeGoldSentiment & computeNewsSentimentScore', () => {
     assert.ok(report.score >= 30);
     assert.equal(report.goldSilverRatio, 94.21);
     assert.equal(report.futuresBasis, 19.5);
-    assert.ok(report.estimatedMcxPer10g !== null && report.estimatedMcxPer10g > 100_000);
+    assert.equal(report.estimatedMcxPer10g, null);
     assert.equal(report.factors.length, 7);
   });
 

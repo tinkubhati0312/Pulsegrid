@@ -251,7 +251,7 @@ export function TradingViewChartPanel({
                         setDropdownOpen(false);
                       }
                     }}
-                    placeholder="Search any TradingView symbol (XAUUSD, BTCUSDT.P, RELIANCE, NVDA, EURUSD...)"
+                    placeholder="Search any TradingView symbol (XAUUSD, BTCUSDT.P, NVDA, AAPL, EURUSD...)"
                     aria-label="Search any TradingView symbol"
                     className="w-full pl-8 pr-7 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0A101B] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/40"
                   />

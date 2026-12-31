@@ -29,8 +29,6 @@ export const TRADINGVIEW_QUICK_PRESETS: TradingViewQuickPreset[] = [
   { tvSymbol: 'OKX:BTCUSDT.P', label: 'BTC Perp' },
   { tvSymbol: 'OKX:ETHUSDT', label: 'ETH Spot' },
   { tvSymbol: 'OKX:ETHUSDT.P', label: 'ETH Perp' },
-  { tvSymbol: 'NSE:NIFTY', label: 'NIFTY 50' },
-  { tvSymbol: 'NSE:RELIANCE', label: 'RELIANCE' },
   { tvSymbol: 'NASDAQ:NVDA', label: 'NVDA' },
   { tvSymbol: 'FX:EURUSD', label: 'EUR/USD' },
 ];
@@ -127,27 +125,10 @@ export function mapAppSymbolToTradingView(
   if (upperRaw === 'ETH-FUT' || upperRaw === 'ETH-USDT-SWAP' || upperRaw === 'ETHUSDT.P') {
     return 'OKX:ETHUSDT.P';
   }
-  if (upperRaw === 'M&M' && market === 'NSE') return 'NSE:M_M';
-
-  // Known indices
-  if (upperRaw === 'NIFTY' || upperRaw === 'NIFTY50' || upperRaw === '^NSEI') return 'NSE:NIFTY';
-  if (upperRaw === 'BANKNIFTY' || upperRaw === '^NSEBANK') return 'NSE:BANKNIFTY';
-  if (upperRaw === 'SENSEX' || upperRaw === '^BSESN') return 'BSE:SENSEX';
-
   const clean = sanitizeTradingViewSymbolInput(upperRaw);
   if (!clean) return 'OANDA:XAUUSD';
   if (clean.includes(':')) return clean;
 
-  // Yahoo suffix handling
-  if (clean.endsWith('.NS')) return `NSE:${clean.slice(0, -3).replace(/[^A-Z0-9_&-]/g, '_')}`;
-  if (clean.endsWith('.BO')) return `BSE:${clean.slice(0, -3).replace(/[^A-Z0-9_&-]/g, '_')}`;
-
-  // Explicit market hint
-  if (market === 'NSE') {
-    // TradingView expects M_M for M&M, etc.
-    const nseTicker = clean.replace(/&/g, '_').replace(/-/g, '_');
-    return `NSE:${nseTicker}`;
-  }
   if (market === 'US') {
     const exchange = KNOWN_US_NYSE_SYMBOLS.has(clean) ? 'NYSE' : 'NASDAQ';
     return `${exchange}:${clean}`;

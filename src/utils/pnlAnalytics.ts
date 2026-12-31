@@ -168,19 +168,12 @@ function getTimeframeCutoffMs(timeframe: PnLTimeframe, nowMs: number): number {
 /**
  * Formats a currency delta compactly for navigation badges and tight chart labels.
  */
-export function formatCompactPnL(value: number, market: MarketCode): string {
+export function formatCompactPnL(value: number, _market: MarketCode): string {
   const abs = Math.abs(value);
   const sign = value > 0 ? '+' : value < 0 ? '-' : '';
-  const sym = market === 'NSE' ? '₹' : '$';
-  if (market === 'NSE') {
-    if (abs >= 10_000_000) return `${sign}${sym}${(abs / 10_000_000).toFixed(2)}Cr`;
-    if (abs >= 100_000) return `${sign}${sym}${(abs / 100_000).toFixed(2)}L`;
-    if (abs >= 1_000) return `${sign}${sym}${(abs / 1_000).toFixed(1)}K`;
-    return `${sign}${sym}${abs.toFixed(0)}`;
-  }
-  if (abs >= 1_000_000) return `${sign}${sym}${(abs / 1_000_000).toFixed(2)}M`;
-  if (abs >= 1_000) return `${sign}${sym}${(abs / 1_000).toFixed(1)}K`;
-  return `${sign}${sym}${abs.toFixed(0)}`;
+  if (abs >= 1_000_000) return `${sign}$${(abs / 1_000_000).toFixed(2)}M`;
+  if (abs >= 1_000) return `${sign}$${(abs / 1_000).toFixed(1)}K`;
+  return `${sign}$${abs.toFixed(0)}`;
 }
 
 export function formatHoldDuration(minutes: number): string {

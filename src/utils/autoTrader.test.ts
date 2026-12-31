@@ -147,21 +147,22 @@ test('computeMarketBias identifies bullish regime and neutral chop', () => {
 test('evaluateAutoTradeCandidates qualifies aligned setups and blocks RSI/VWAP/bias violations', () => {
   const bias = computeMarketBias(
     [
-      makeIndex({ id: 'nifty', name: 'NIFTY 50', changePct: -0.8 }),
-      makeIndex({ id: 'bank', name: 'BANKNIFTY', changePct: -1.0 }),
+      makeIndex({ id: 'spx', name: 'S&P 500', market: 'US', changePct: -0.8 }),
+      makeIndex({ id: 'ndx', name: 'NASDAQ 100', market: 'US', changePct: -1.0 }),
     ],
     [
       makeStock({ symbol: 'HAL', changePct: -2.0 }),
       makeStock({ symbol: 'BEL', changePct: -1.5 }),
       makeStock({ symbol: 'SUN', changePct: 0.8 }),
     ],
-    'NSE',
+    'US',
   );
 
   const stocks = [
     // Valid SHORT: bearish aligned, high RF/RVol, below VWAP, RSI in safe zone
     makeStock({
       symbol: 'HAL',
+      market: 'US',
       sector: 'Defence',
       price: 5000,
       vwap: 5025,
@@ -175,6 +176,7 @@ test('evaluateAutoTradeCandidates qualifies aligned setups and blocks RSI/VWAP/b
     // Blocked SHORT: RSI too low (anti-chase guard)
     makeStock({
       symbol: 'HINDALCO',
+      market: 'US',
       sector: 'Defence',
       price: 900,
       vwap: 906,
@@ -188,6 +190,7 @@ test('evaluateAutoTradeCandidates qualifies aligned setups and blocks RSI/VWAP/b
     // Blocked COUNTER-TREND LONG when allowCounterTrend is false
     makeStock({
       symbol: 'SUNPHARMA',
+      market: 'US',
       sector: 'Pharma',
       price: 2100,
       vwap: 2092,
@@ -505,183 +508,89 @@ test('pickTopTradeSetups limits to Top 5 with max 1 per sector first, then fills
   );
 });
 
-test('NSE Futures mode sizes in verified lots with basis-adjusted levels and blocks non-F&O stocks', () => {
+test('US Futures mode sizes contracts cleanly with margin estimates', () => {
   const bias = computeMarketBias(
     [
-      makeIndex({ id: 'nifty', name: 'NIFTY 50', changePct: 0.9 }),
-      makeIndex({ id: 'bank', name: 'BANKNIFTY', changePct: 1.0 }),
+      makeIndex({ id: 'spx', name: 'S&P 500', market: 'US', changePct: 0.9 }),
+      makeIndex({ id: 'ndx', name: 'NASDAQ 100', market: 'US', changePct: 1.0 }),
     ],
-    [makeStock({ symbol: 'RELIANCE', changePct: 1.5 })],
-    'NSE',
+    [makeStock({ symbol: 'NVDA', market: 'US', changePct: 1.5 })],
+    'US',
   );
   const stocks = [
     makeStock({
-      symbol: 'RELIANCE',
-      sector: 'Energy',
-      price: 1300,
-      vwap: 1295,
-      vwapDiffPct: 0.39,
+      symbol: 'NVDA',
+      market: 'US',
+      sector: 'Semiconductors',
+      price: 140,
+      vwap: 138.5,
+      vwapDiffPct: 1.08,
       changePct: 1.4,
       rFactor: 3.4,
       relVolume: 2.0,
       rsi: 60,
-      atr: 6,
-    }),
-    makeStock({
-      symbol: 'CASHONLY',
-      sector: 'Energy',
-      price: 400,
-      vwap: 398,
-      vwapDiffPct: 0.5,
-      changePct: 1.2,
-      rFactor: 3.2,
-      relVolume: 1.9,
-      rsi: 58,
       atr: 2,
     }),
   ];
-  const oiMap = new Map<string, OISummaryItem>([
-    [
-      'RELIANCE',
-      {
-        symbol: 'RELIANCE',
-        futuresOI: 10_000_000,
-        futuresChgOI: 500_000,
-        futuresChgOIPct: 5,
-        spotChangePct: 1.4,
-        buildup: 'Long Buildup',
-        pcr: 1.15,
-        totalCallChgOI: 100_000,
-        totalPutChgOI: 200_000,
-        available: true,
-        lotSize: 500,
-        currentExpiry: '2026-12-31',
-        atmStrike: 1300,
-        nearFutureContract: 'RELIANCE26DECFUT',
-        nearFutureLtp: 1312, // +12 basis over spot 1300
-        nearFutureExpiry: '2026-12-31',
-        atmCallLtp: 36,
-        atmPutLtp: 28,
-      },
-    ],
-    [
-      'CASHONLY',
-      {
-        symbol: 'CASHONLY',
-        futuresOI: 0,
-        futuresChgOI: 0,
-        futuresChgOIPct: 0,
-        spotChangePct: 0,
-        buildup: 'Neutral',
-        pcr: 1,
-        totalCallChgOI: 0,
-        totalPutChgOI: 0,
-        available: false,
-      },
-    ],
-  ]);
 
   const candidates = evaluateAutoTradeCandidates(
     stocks,
     bias,
-    [{ sector: 'Energy', stockCount: 2, avgChangePct: 1.3, advances: 2, declines: 0, avgRFactor: 3.3, totalVolume: 1_000_000, topGainer: { symbol: 'RELIANCE', changePct: 1.4 }, topLaggard: { symbol: 'CASHONLY', changePct: 1.2 } }],
-    { ...DEFAULT_AUTO_RULES, instrumentMode: 'FUT', capital: 1_000_000, riskPerTradePct: 1.0 },
-    oiMap,
+    [{ sector: 'Semiconductors', stockCount: 1, avgChangePct: 1.4, advances: 1, declines: 0, avgRFactor: 3.4, totalVolume: 1_000_000, topGainer: { symbol: 'NVDA', changePct: 1.4 }, topLaggard: { symbol: 'NVDA', changePct: 1.4 } }],
+    { ...DEFAULT_AUTO_RULES, instrumentMode: 'FUT', capital: 100_000, riskPerTradePct: 1.0 },
   );
 
-  const rel = candidates.find((c) => c.symbol === 'RELIANCE')!;
-  const cash = candidates.find((c) => c.symbol === 'CASHONLY')!;
-
-  assert.equal(rel.fnoAvailable, true);
-  assert.equal(rel.instrumentType, 'FUT');
-  assert.equal(rel.contractLabel, 'RELIANCE26DECFUT');
-  assert.equal(rel.lotSize, 500);
-  assert.equal(rel.entryBasis, 12);
-  assert.equal(rel.entryPrice, 1312);
-  assert.equal(rel.quantity, (rel.lots ?? 0) * 500);
-  assert.ok(rel.stopLoss < rel.entryPrice);
-  assert.ok(rel.target1 > rel.entryPrice);
-  assert.equal(
-    rel.marginRequired,
-    Math.round(rel.entryPrice * rel.quantity * 0.2 * 100) / 100,
-  );
-
-  // Non-F&O NSE stock must be marked fnoAvailable: false
-  assert.equal(cash.fnoAvailable, false);
+  const nvda = candidates[0];
+  assert.equal(nvda.fnoAvailable, true);
+  assert.equal(nvda.instrumentType, 'FUT');
+  assert.ok((nvda.contractLabel ?? '').includes('NVDA'));
+  assert.ok(nvda.stopLoss < nvda.entryPrice);
+  assert.ok(nvda.target1 > nvda.entryPrice);
+  assert.ok((nvda.marginRequired ?? 0) > 0);
 });
 
-test('NSE Options mode forces BUY side for both CE and PE and resolves MTM via LTP or ATM delta', () => {
-  const oiMap = new Map<string, OISummaryItem>([
-    [
-      'INFY',
-      {
-        symbol: 'INFY',
-        futuresOI: 8_000_000,
-        futuresChgOI: -200_000,
-        futuresChgOIPct: -2.4,
-        spotChangePct: -1.8,
-        buildup: 'Short Buildup',
-        pcr: 0.72,
-        totalCallChgOI: 400_000,
-        totalPutChgOI: 100_000,
-        available: true,
-        lotSize: 400,
-        currentExpiry: '2026-12-31',
-        atmStrike: 1800,
-        nearFutureContract: 'INFY26DECFUT',
-        nearFutureLtp: 1806,
-        nearFutureExpiry: '2026-12-31',
-        atmCallLtp: 44,
-        atmPutLtp: 50,
-      },
-    ],
-  ]);
-
+test('US Options mode forces BUY side for CE/PE and resolves MTM via ATM delta', () => {
   const bearBias = computeMarketBias(
-    [makeIndex({ id: 'nifty', name: 'NIFTY 50', changePct: -0.9 })],
-    [makeStock({ symbol: 'INFY', changePct: -1.8 })],
-    'NSE',
+    [makeIndex({ id: 'spx', name: 'S&P 500', market: 'US', changePct: -0.9 })],
+    [makeStock({ symbol: 'MSFT', market: 'US', changePct: -1.8 })],
+    'US',
   );
   const candidates = evaluateAutoTradeCandidates(
     [
       makeStock({
-        symbol: 'INFY',
-        sector: 'IT',
-        price: 1795,
-        vwap: 1808,
-        vwapDiffPct: -0.72,
+        symbol: 'MSFT',
+        market: 'US',
+        sector: 'Software',
+        price: 420,
+        vwap: 425,
+        vwapDiffPct: -1.18,
         changePct: -1.8,
         rFactor: 3.5,
         relVolume: 2.1,
         rsi: 38,
-        atr: 8,
+        atr: 4,
       }),
     ],
     bearBias,
-    [{ sector: 'IT', stockCount: 1, avgChangePct: -1.8, advances: 0, declines: 1, avgRFactor: 3.5, totalVolume: 500_000, topGainer: { symbol: 'INFY', changePct: -1.8 }, topLaggard: { symbol: 'INFY', changePct: -1.8 } }],
-    { ...DEFAULT_AUTO_RULES, instrumentMode: 'OPT', capital: 500_000, riskPerTradePct: 1.0 },
-    oiMap,
+    [{ sector: 'Software', stockCount: 1, avgChangePct: -1.8, advances: 0, declines: 1, avgRFactor: 3.5, totalVolume: 500_000, topGainer: { symbol: 'MSFT', changePct: -1.8 }, topLaggard: { symbol: 'MSFT', changePct: -1.8 } }],
+    { ...DEFAULT_AUTO_RULES, instrumentMode: 'OPT', capital: 100_000, riskPerTradePct: 1.0 },
   );
 
   const cand = candidates[0];
   assert.equal(cand.instrumentType, 'OPT_PE');
-  assert.equal(cand.contractLabel, 'INFY 1800 PE');
-  assert.equal(cand.entryPrice, 50);
-  assert.equal(cand.stopLoss, 40); // 20% premium stop loss
   assert.equal(cand.fnoAvailable, true);
+  assert.equal(cand.lotSize, 100);
 
   const pos = createPaperPositionFromCandidate(cand, 'bearish', 1000);
   // Long Put must be side='BUY' so falling spot gains premium
   assert.equal(pos.side, 'BUY');
   assert.equal(pos.instrumentType, 'OPT_PE');
 
-  // With matching live Groww quote, snap to exact option LTP
-  const updatedOi: OISummaryItem = { ...oiMap.get('INFY')!, atmPutLtp: 64.25 };
-  assert.equal(resolveLivePositionPrice(pos, 1770, updatedOi), 64.25);
-
-  // Without live option quote, fallback uses path-independent ATM delta 0.50:
-  // entrySpot = 1795, spot drops 20 to 1775 -> PE gains +10 -> 50 + 10 = 60
-  assert.equal(resolveLivePositionPrice(pos, 1775, undefined), 60);
+  // Path-independent ATM delta 0.50: entrySpot = 420, spot drops 10 to 410 -> PE gains +5
+  assert.equal(
+    resolveLivePositionPrice(pos, 410, undefined),
+    Math.round((pos.entryPrice + 5) * 100) / 100,
+  );
 });
 
 test('T1 hit respects F&O lot boundaries for single-lot vs multi-lot positions', () => {

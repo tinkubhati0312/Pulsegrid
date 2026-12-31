@@ -79,10 +79,7 @@ export function computeMarketBias(
   const factors: BiasFactor[] = [];
 
   // Factor 1: Primary benchmark index (±30 pts)
-  const primaryIdx =
-    market === 'NSE'
-      ? findIndexByHint(marketIndices, ['NIFTY 50', 'NIFTY'])
-      : findIndexByHint(marketIndices, ['S&P', 'SPX', 'GSPC']);
+  const primaryIdx = findIndexByHint(marketIndices, ['S&P', 'SPX', 'GSPC']);
   if (primaryIdx) {
     const pts = Math.round(clamp((primaryIdx.changePct / 0.8) * 30, -30, 30));
     factors.push({
@@ -94,10 +91,7 @@ export function computeMarketBias(
   }
 
   // Factor 2: Secondary momentum index (±25 pts)
-  const secondaryIdx =
-    market === 'NSE'
-      ? findIndexByHint(marketIndices, ['BANKNIFTY', 'BANK'])
-      : findIndexByHint(marketIndices, ['NASDAQ', 'NDX']);
+  const secondaryIdx = findIndexByHint(marketIndices, ['NASDAQ', 'NDX']);
   if (secondaryIdx) {
     const pts = Math.round(clamp((secondaryIdx.changePct / 1.0) * 25, -25, 25));
     factors.push({
@@ -140,17 +134,11 @@ export function computeMarketBias(
   if (score >= 20) {
     bias = 'bullish';
     allowedSide = 'BUY';
-    summary =
-      market === 'NSE'
-        ? 'NIFTY/BANKNIFTY & breadth lean bullish — focus on BUY setups above VWAP.'
-        : 'US indices & breadth lean bullish — focus on BUY setups above VWAP.';
+    summary = 'US indices & breadth lean bullish — focus on BUY setups above VWAP.';
   } else if (score <= -20) {
     bias = 'bearish';
     allowedSide = 'SELL';
-    summary =
-      market === 'NSE'
-        ? 'NIFTY/BANKNIFTY & breadth lean bearish — focus on SELL setups below VWAP.'
-        : 'US indices & breadth lean bearish — focus on SELL setups below VWAP.';
+    summary = 'US indices & breadth lean bearish — focus on SELL setups below VWAP.';
   }
 
   return {
@@ -242,111 +230,6 @@ function computeRiskLevels(
     : rules.riskPerTradePct;
   const targetRiskBudget = Math.max(0, (rules.capital * effectiveRiskPct) / 100);
   const mode = rules.instrumentMode === 'OPT' ? 'OPT' : 'FUT';
-
-  // NSE: Strictly use verified live F&O lot sizes, contracts & premiums from Groww
-  if (stock.market === 'NSE') {
-    const hasFno = Boolean(oi?.available && oi.lotSize && oi.lotSize > 0);
-    if (hasFno && oi) {
-      const lotSize = Math.max(1, Math.round(oi.lotSize!));
-      const expiry = oi.nearFutureExpiry || oi.currentExpiry || '';
-
-      if (mode === 'OPT') {
-        const optLtp = side === 'BUY' ? oi.atmCallLtp : oi.atmPutLtp;
-        if (optLtp && optLtp > 0) {
-          const strike = oi.atmStrike && oi.atmStrike > 0 ? oi.atmStrike : Math.round(spotEntry);
-          const leg = side === 'BUY' ? 'CE' : 'PE';
-          const entryPrice = roundTick(optLtp);
-          const riskPerUnit = roundTick(Math.max(0.25, entryPrice * 0.2));
-          const stopLoss = roundTick(Math.max(0.05, entryPrice - riskPerUnit));
-          const target1 = roundTick(entryPrice + riskPerUnit * Math.min(2.5, rules.target1RR));
-          const target2 = roundTick(entryPrice + riskPerUnit * Math.min(4.0, rules.target2RR));
-          const lots = Math.max(
-            1,
-            Math.floor(targetRiskBudget / Math.max(0.05, riskPerUnit * lotSize)),
-          );
-          const quantity = lots * lotSize;
-          const marginRequired = round2(entryPrice * quantity); // Option buyer pays 100% premium
-
-          return {
-            entryPrice,
-            stopLoss,
-            target1,
-            target2,
-            riskPerShare: riskPerUnit,
-            quantity,
-            capitalRequired: marginRequired,
-            riskAmount: round2(quantity * riskPerUnit),
-            instrumentType: side === 'BUY' ? 'OPT_CE' : 'OPT_PE',
-            contractLabel: `${stock.symbol} ${strike} ${leg}`,
-            lotSize,
-            lots,
-            expiry,
-            strike,
-            marginRequired,
-            // Store spotEntry inside entryBasis for path-independent ATM delta MTM estimates
-            entryBasis: spotEntry,
-            fnoAvailable: true,
-          };
-        }
-      }
-
-      // Futures sizing (primary default mode, or when ATM option leg lacks LTP)
-      const futLtp =
-        oi.nearFutureLtp && oi.nearFutureLtp > 0 ? oi.nearFutureLtp : spotEntry;
-      const entryBasis = round2(futLtp - spotEntry);
-      const entryPrice = round2(futLtp);
-      const stopLoss = round2(spotStop + entryBasis);
-      const target1 = round2(spotT1 + entryBasis);
-      const target2 = round2(spotT2 + entryBasis);
-      const lots = Math.max(
-        1,
-        Math.floor(targetRiskBudget / Math.max(0.05, spotRisk * lotSize)),
-      );
-      const quantity = lots * lotSize;
-      const marginRequired = round2(entryPrice * quantity * 0.2); // ~20% realistic NSE SPAN+Exposure est.
-
-      return {
-        entryPrice,
-        stopLoss,
-        target1,
-        target2,
-        riskPerShare: spotRisk,
-        quantity,
-        capitalRequired: marginRequired,
-        riskAmount: round2(quantity * spotRisk),
-        instrumentType: 'FUT',
-        contractLabel: oi.nearFutureContract || `${stock.symbol} FUT`,
-        lotSize,
-        lots,
-        expiry,
-        strike: 0,
-        marginRequired,
-        entryBasis,
-        fnoAvailable: true,
-      };
-    }
-
-    // F&O contract still loading or stock is not in NSE F&O segment
-    return {
-      entryPrice: spotEntry,
-      stopLoss: spotStop,
-      target1: spotT1,
-      target2: spotT2,
-      riskPerShare: spotRisk,
-      quantity: 1,
-      capitalRequired: round2(spotEntry * 0.2),
-      riskAmount: spotRisk,
-      instrumentType: mode === 'OPT' ? (side === 'BUY' ? 'OPT_CE' : 'OPT_PE') : 'FUT',
-      contractLabel: mode === 'OPT' ? `${stock.symbol} OPT` : `${stock.symbol} FUT`,
-      lotSize: 1,
-      lots: 1,
-      expiry: '',
-      strike: 0,
-      marginRequired: round2(spotEntry * 0.2),
-      entryBasis: 0,
-      fnoAvailable: false,
-    };
-  }
 
   // US Derivatives paper simulation (100-share Options contracts or mini Futures)
   if (mode === 'OPT') {
@@ -626,7 +509,7 @@ export interface PaperTickResult {
 }
 
 /**
- * Computes the live F&O contract price for a paper position using live Groww F&O quotes
+ * Computes the live contract price for a paper position using live quote overrides
  * when available, falling back to path-independent basis (Futures) or ATM delta 0.50 (Options).
  */
 export function resolveLivePositionPrice(

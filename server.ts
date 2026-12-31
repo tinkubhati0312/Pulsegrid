@@ -21,14 +21,10 @@ import type {
   GoldVenueCode,
   MarketChartResponse,
   MarketCode,
-  MarketDepthResponse,
   MarketIndex,
   MarketQuotesResponse,
   Mt5CreateOrderInput,
   Mt5Settings,
-  OISnapshotResponse,
-  OISummaryItem,
-  OISummaryResponse,
   StockQuote,
   Timeframe,
   XauUsdChartResponse,
@@ -47,15 +43,6 @@ import {
   computeIntradayPacedRelVolume,
   round2,
 } from './src/utils/indicators.ts';
-import {
-  buildOISnapshot,
-  type RawGrowwDerivativesPayload,
-} from './src/utils/oiAnalytics.ts';
-import {
-  buildMarketDepthResponse,
-  type RawGrowwDepthBook,
-  type RawGrowwLivePrice,
-} from './src/utils/depthAnalytics.ts';
 import {
   buildGoldOrderBook,
   buildOrderBookWithMeta,
@@ -86,7 +73,7 @@ const REQUEST_HEADERS = {
   Accept: 'application/json',
 };
 
-const VALID_MARKETS = new Set<MarketCode>(['NSE', 'US']);
+const VALID_MARKETS = new Set<MarketCode>(['US']);
 const VALID_TIMEFRAMES = new Set<Timeframe>(['1m', '5m', '15m', '1H', '1D']);
 
 const TIMEFRAME_QUERY: Record<Timeframe, { interval: string; range: string }> = {
@@ -467,9 +454,9 @@ app.get('/api/health', (_req, res) => {
 });
 
 app.get('/api/market/quotes', async (req, res) => {
-  const rawMarket = String(req.query.market ?? 'NSE').toUpperCase() as MarketCode;
+  const rawMarket = String(req.query.market ?? 'US').toUpperCase() as MarketCode;
   if (!VALID_MARKETS.has(rawMarket)) {
-    res.status(400).json({ error: 'Invalid market parameter. Use NSE or US.' });
+    res.status(400).json({ error: 'Invalid market parameter. Use US.' });
     return;
   }
 
@@ -569,7 +556,7 @@ app.get('/api/market/quotes', async (req, res) => {
 });
 
 app.get('/api/market/chart', async (req, res) => {
-  const rawMarket = String(req.query.market ?? 'NSE').toUpperCase() as MarketCode;
+  const rawMarket = String(req.query.market ?? 'US').toUpperCase() as MarketCode;
   const rawSymbol = String(req.query.symbol ?? '').toUpperCase().trim();
   const rawTimeframe = String(req.query.timeframe ?? '5m') as Timeframe;
 
@@ -649,309 +636,6 @@ app.get('/api/market/chart', async (req, res) => {
   }
 });
 
-// ----- Live NSE Option Chain / Change in OI & Futures Buildup (Groww public feed) -----
-const GROWW_HOST = 'https://groww.in';
-const GROWW_HEADERS = {
-  'User-Agent':
-    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
-  Accept: 'application/json',
-  Referer: 'https://groww.in/',
-};
-
-const GROWW_INDEX_SLUGS: Record<string, string> = {
-  NIFTY: 'nifty',
-  'NIFTY 50': 'nifty',
-  NIFTY50: 'nifty',
-  BANKNIFTY: 'nifty-bank',
-  'NIFTY BANK': 'nifty-bank',
-  FINNIFTY: 'nifty-financial-services',
-  SENSEX: 'sp-bse-sensex',
-};
-
-const OI_TTL_MS = 20_000;
-const OI_SUMMARY_TTL_MS = 45_000;
-const SYMBOL_RE = /^[A-Z0-9&-]{1,20}$/;
-const EXPIRY_RE = /^\d{4}-\d{2}-\d{2}$/;
-
-const growwSlugCache = new Map<string, string>();
-const oiCache = new Map<string, { data: OISnapshotResponse; expiresAt: number }>();
-const inFlightOI = new Map<string, Promise<OISnapshotResponse>>();
-
-async function resolveGrowwSlug(rawSymbol: string): Promise<string | null> {
-  const sym = rawSymbol.toUpperCase().trim();
-  if (GROWW_INDEX_SLUGS[sym]) return GROWW_INDEX_SLUGS[sym];
-  if (growwSlugCache.has(sym)) return growwSlugCache.get(sym)!;
-
-  const url = `${GROWW_HOST}/v1/api/search/v1/entity?app=false&entity_type=stocks&page=0&q=${encodeURIComponent(sym)}&size=5`;
-  const res = await fetch(url, {
-    headers: GROWW_HEADERS,
-    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-  });
-  if (!res.ok) return null;
-  const json = (await res.json()) as {
-    content?: { nse_scrip_code?: string | null; search_id?: string | null }[];
-  };
-  const items = Array.isArray(json.content) ? json.content : [];
-  const exact = items.find(
-    (item) => (item.nse_scrip_code ?? '').toUpperCase() === sym && item.search_id,
-  );
-  const slug = exact?.search_id ?? null;
-  if (slug) {
-    growwSlugCache.set(sym, slug);
-  }
-  return slug;
-}
-
-async function fetchLiveOISnapshot(
-  symbol: string,
-  expiry?: string,
-  force = false,
-): Promise<OISnapshotResponse> {
-  const normalizedSym = symbol.toUpperCase().trim();
-  const cacheKey = `${normalizedSym}:${expiry ?? 'current'}`;
-  const cached = oiCache.get(cacheKey);
-  if (!force && cached && cached.expiresAt > Date.now()) {
-    return cached.data;
-  }
-  const existing = inFlightOI.get(cacheKey);
-  if (existing) return existing;
-
-  const task = (async () => {
-    const slug = await resolveGrowwSlug(normalizedSym);
-    if (!slug) {
-      throw new Error(`No F&O derivatives mapping found for ${normalizedSym}.`);
-    }
-    const qs = expiry ? `?expiry=${encodeURIComponent(expiry)}` : '';
-    const url = `${GROWW_HOST}/v1/api/option_chain_service/v1/option_chain/derivatives/${encodeURIComponent(slug)}${qs}`;
-    const res = await fetch(url, {
-      headers: GROWW_HEADERS,
-      signal: AbortSignal.timeout(8_000),
-    });
-    if (!res.ok) {
-      throw new Error(`Derivatives feed returned HTTP ${res.status}`);
-    }
-    const raw = (await res.json()) as RawGrowwDerivativesPayload;
-    const snapshot = buildOISnapshot(normalizedSym, raw, Date.now(), 10);
-    oiCache.set(cacheKey, {
-      data: snapshot,
-      expiresAt: Date.now() + OI_TTL_MS,
-    });
-    return snapshot;
-  })();
-
-  inFlightOI.set(cacheKey, task);
-  try {
-    return await task;
-  } finally {
-    inFlightOI.delete(cacheKey);
-  }
-}
-
-app.get('/api/market/oi', async (req, res) => {
-  const rawSymbol = String(req.query.symbol ?? 'NIFTY').toUpperCase().trim();
-  const rawExpiry = req.query.expiry ? String(req.query.expiry).trim() : undefined;
-  const force = req.query.force === '1';
-
-  if (!SYMBOL_RE.test(rawSymbol)) {
-    res.status(400).json({ error: 'Invalid symbol parameter.' });
-    return;
-  }
-  if (rawExpiry && !EXPIRY_RE.test(rawExpiry)) {
-    res.status(400).json({ error: 'Invalid expiry format. Use YYYY-MM-DD.' });
-    return;
-  }
-
-  try {
-    const data = await fetchLiveOISnapshot(rawSymbol, rawExpiry, force);
-    res.json(data);
-  } catch (err) {
-    res.status(502).json({
-      error: err instanceof Error ? err.message : 'Unable to load live OI data.',
-    });
-  }
-});
-
-app.get('/api/market/oi-summary', async (req, res) => {
-  const rawList = String(req.query.symbols ?? '')
-    .split(',')
-    .map((s) => s.toUpperCase().trim())
-    .filter((s) => SYMBOL_RE.test(s));
-  const uniqueSymbols = Array.from(new Set(rawList)).slice(0, 10);
-
-  if (uniqueSymbols.length === 0) {
-    res.json({
-      source: 'groww_nse_fno',
-      fetchedAt: Date.now(),
-      items: [],
-    } satisfies OISummaryResponse);
-    return;
-  }
-
-  const settled = await runWithConcurrency<string, OISummaryItem>(
-    uniqueSymbols,
-    5,
-    async (sym) => {
-      try {
-        const cached = oiCache.get(`${sym}:current`);
-        const snap =
-          cached && cached.expiresAt + (OI_SUMMARY_TTL_MS - OI_TTL_MS) > Date.now()
-            ? cached.data
-            : await fetchLiveOISnapshot(sym);
-        const activeFut = snap.contracts.find((c) => c.oi > 0) ?? snap.contracts[0];
-        const atmRow = snap.strikes.find((r) => r.strike === snap.atmStrike);
-        return {
-          symbol: sym,
-          futuresOI: snap.futuresTotalOI,
-          futuresChgOI: snap.futuresChgOI,
-          futuresChgOIPct: snap.futuresChgOIPct,
-          spotChangePct: snap.spotChangePct,
-          buildup: snap.futuresBuildup,
-          pcr: snap.pcr,
-          totalCallChgOI: snap.totalCallChgOI,
-          totalPutChgOI: snap.totalPutChgOI,
-          available: snap.futuresTotalOI > 0 || snap.strikes.length > 0,
-          lotSize: snap.lotSize > 0 ? snap.lotSize : undefined,
-          currentExpiry: snap.currentExpiry || undefined,
-          atmStrike: snap.atmStrike > 0 ? snap.atmStrike : undefined,
-          nearFutureContract: activeFut?.contract || undefined,
-          nearFutureLtp: activeFut && activeFut.ltp > 0 ? activeFut.ltp : undefined,
-          nearFutureExpiry: activeFut?.expiry || undefined,
-          atmCallLtp: atmRow && atmRow.callLTP > 0 ? atmRow.callLTP : undefined,
-          atmPutLtp: atmRow && atmRow.putLTP > 0 ? atmRow.putLTP : undefined,
-        };
-      } catch {
-        return {
-          symbol: sym,
-          futuresOI: 0,
-          futuresChgOI: 0,
-          futuresChgOIPct: 0,
-          spotChangePct: 0,
-          buildup: 'Neutral',
-          pcr: 0,
-          totalCallChgOI: 0,
-          totalPutChgOI: 0,
-          available: false,
-        };
-      }
-    },
-  );
-
-  const items: OISummaryItem[] = settled
-    .filter((r): r is PromiseFulfilledResult<OISummaryItem> => r.status === 'fulfilled')
-    .map((r) => r.value);
-
-  res.json({
-    source: 'groww_nse_fno',
-    fetchedAt: Date.now(),
-    items,
-  } satisfies OISummaryResponse);
-});
-
-// ----- Live 5-Level NSE DOM / Market Depth (Cash & F&O Futures) -----
-const DEPTH_TTL_MS = 4_000;
-const depthCache = new Map<string, { data: MarketDepthResponse; expiresAt: number }>();
-const inFlightDepth = new Map<string, Promise<MarketDepthResponse>>();
-
-app.get('/api/market/depth', async (req, res) => {
-  const rawSymbol = String(req.query.symbol ?? 'RELIANCE').toUpperCase().trim();
-  const rawSegment = String(req.query.segment ?? '').toUpperCase().trim();
-  const rawContract = req.query.contract ? String(req.query.contract).toUpperCase().trim() : '';
-  const force = req.query.force === '1';
-
-  if (!SYMBOL_RE.test(rawSymbol)) {
-    res.status(400).json({ error: 'Invalid symbol parameter.' });
-    return;
-  }
-  if (rawContract && !SYMBOL_RE.test(rawContract)) {
-    res.status(400).json({ error: 'Invalid contract parameter.' });
-    return;
-  }
-
-  const isIndex = Boolean(GROWW_INDEX_SLUGS[rawSymbol]);
-  const segment: 'CASH' | 'FNO' =
-    isIndex || rawSegment === 'FNO' || Boolean(rawContract) ? 'FNO' : 'CASH';
-
-  const cacheKey = `${rawSymbol}:${segment}:${rawContract || 'auto'}`;
-  const cached = depthCache.get(cacheKey);
-  if (!force && cached && cached.expiresAt > Date.now()) {
-    res.json(cached.data);
-    return;
-  }
-
-  try {
-    let task = inFlightDepth.get(cacheKey);
-    if (!task) {
-      task = (async () => {
-        let bookTarget = rawSymbol;
-        let displayLabel = rawSymbol;
-
-        if (segment === 'FNO') {
-          if (rawContract) {
-            bookTarget = rawContract;
-            displayLabel = rawContract;
-          } else {
-            const snap = await fetchLiveOISnapshot(rawSymbol);
-            // Pick nearest active futures contract with positive OI (skip dead expired contract)
-            const activeContract =
-              snap.contracts.find((c) => c.oi > 0) ?? snap.contracts[0];
-            if (!activeContract?.contract) {
-              throw new Error(`No active futures contract found for ${rawSymbol}.`);
-            }
-            bookTarget = activeContract.contract;
-            displayLabel = activeContract.contract;
-          }
-        }
-
-        const basePath =
-          segment === 'FNO'
-            ? `${GROWW_HOST}/v1/api/stocks_fo_data/v1`
-            : `${GROWW_HOST}/v1/api/stocks_data/v1`;
-        const bookUrl = `${basePath}/tr_live_book/exchange/NSE/segment/${segment}/${encodeURIComponent(bookTarget)}/latest`;
-        const priceUrl = `${basePath}/tr_live_prices/exchange/NSE/segment/${segment}/${encodeURIComponent(bookTarget)}/latest`;
-
-        const [bookRes, priceRes] = await Promise.all([
-          fetch(bookUrl, { headers: GROWW_HEADERS, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) }),
-          fetch(priceUrl, { headers: GROWW_HEADERS, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) }),
-        ]);
-
-        if (!bookRes.ok) {
-          throw new Error(`Depth feed returned HTTP ${bookRes.status}`);
-        }
-        const rawBook = (await bookRes.json()) as RawGrowwDepthBook;
-        const rawPrice = priceRes.ok
-          ? ((await priceRes.json()) as RawGrowwLivePrice)
-          : null;
-
-        const snapshot = buildMarketDepthResponse(
-          rawSymbol,
-          displayLabel,
-          segment,
-          rawBook,
-          rawPrice,
-          Date.now(),
-        );
-        depthCache.set(cacheKey, {
-          data: snapshot,
-          expiresAt: Date.now() + DEPTH_TTL_MS,
-        });
-        return snapshot;
-      })();
-      inFlightDepth.set(cacheKey, task);
-    }
-
-    try {
-      const data = await task;
-      res.json(data);
-    } finally {
-      inFlightDepth.delete(cacheKey);
-    }
-  } catch (err) {
-    res.status(502).json({
-      error: err instanceof Error ? err.message : 'Unable to load live market depth.',
-    });
-  }
-});
-
 // ---- Forex Gold Futures, 5-Layer Order Book, Macro Sentiment & News ----
 interface GoldAssetConfig {
   symbol: string;
@@ -977,7 +661,6 @@ const GOLD_RELATED_CONFIGS: GoldAssetConfig[] = [
   { symbol: '^VIX', label: 'CBOE Volatility Index', shortLabel: 'VIX', unit: '', relation: 'safe_haven' },
   { symbol: 'CL=F', label: 'WTI Crude Oil', shortLabel: 'WTI Oil', unit: '$', relation: 'inflation' },
   { symbol: 'EURUSD=X', label: 'EUR / USD', shortLabel: 'EURUSD', unit: '', relation: 'positive' },
-  { symbol: 'INR=X', label: 'USD / INR', shortLabel: 'USDINR', unit: '₹', relation: 'fx' },
   { symbol: '^GSPC', label: 'S&P 500 Index', shortLabel: 'SPX', unit: '', relation: 'inverse' },
 ];
 
@@ -1007,8 +690,7 @@ function inferGoldImpact(relation: GoldRelationType, changePct: number): 'bullis
   if (relation === 'positive' || relation === 'safe_haven' || relation === 'inflation') {
     return changePct > 0 ? 'bullish' : 'bearish';
   }
-  // USD/INR rising makes INR gold costlier locally
-  return changePct > 0 ? 'bullish' : 'neutral';
+  return 'neutral';
 }
 
 interface YahooGoldChartPayload {

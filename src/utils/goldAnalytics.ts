@@ -455,12 +455,7 @@ export function computeGoldSentiment(
   const goldPrice = gold?.price ?? orderBook.midPrice ?? 0;
   const goldSilverRatio =
     goldPrice > 0 && silver && silver.price > 0 ? round2(goldPrice / silver.price) : null;
-  const inr = bySym.get('INR=X');
-  // Estimated Indian MCX parity: 1 troy oz = 31.1035g -> (USD/oz * USD/INR / 31.1035) * 10 * ~1.06 import/GST duty est.
-  const estimatedMcxPer10g =
-    goldPrice > 0 && inr && inr.price > 0
-      ? Math.round(((goldPrice * inr.price) / 31.1035) * 10 * 1.06)
-      : null;
+  const estimatedMcxPer10g = null;
   const futuresBasis =
     gold && gold.price > 0 && orderBook.midPrice > 0
       ? round2(gold.price - orderBook.midPrice)

@@ -7,15 +7,13 @@ import {
   sanitizeTradingViewSymbolInput,
 } from './tradingView';
 
-test('mapAppSymbolToTradingView resolves XAUUSD, Crypto, NSE, NYSE, and explicit TradingView symbols', () => {
+test('mapAppSymbolToTradingView resolves XAUUSD, Crypto, NYSE, NASDAQ, and explicit TradingView symbols', () => {
   assert.equal(mapAppSymbolToTradingView('XAUUSD'), 'OANDA:XAUUSD');
   assert.equal(mapAppSymbolToTradingView('GC=F'), 'COMEX:GC1!');
   assert.equal(mapAppSymbolToTradingView('BTC-SPOT'), 'OKX:BTCUSDT');
   assert.equal(mapAppSymbolToTradingView('BTC-FUT'), 'OKX:BTCUSDT.P');
   assert.equal(mapAppSymbolToTradingView('ETH-SPOT'), 'OKX:ETHUSDT');
   assert.equal(mapAppSymbolToTradingView('ETH-FUT'), 'OKX:ETHUSDT.P');
-  assert.equal(mapAppSymbolToTradingView('RELIANCE', 'NSE'), 'NSE:RELIANCE');
-  assert.equal(mapAppSymbolToTradingView('M&M', 'NSE'), 'NSE:M_M');
   assert.equal(mapAppSymbolToTradingView('NVDA', 'US'), 'NASDAQ:NVDA');
   assert.equal(mapAppSymbolToTradingView('JPM', 'US'), 'NYSE:JPM');
   assert.equal(mapAppSymbolToTradingView('FX:EURUSD'), 'FX:EURUSD');

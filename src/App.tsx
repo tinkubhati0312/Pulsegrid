@@ -21,10 +21,8 @@ import { CryptoDeskView } from './components/CryptoDeskView';
 import { GoldDeskView } from './components/GoldDeskView';
 import { IntradayBoostBar } from './components/IntradayBoostBar';
 import { LoginGateCard } from './components/LoginGateCard';
-import { MarketDepthPanel } from './components/MarketDepthPanel';
 import { TradingViewChartPanel } from './components/TradingViewChartPanel';
 import { MarketPulseStrip } from './components/MarketPulseStrip';
-import { OIPulseView } from './components/OIPulseView';
 import { PnLAccountView } from './components/PnLAccountView';
 import { ScreenerTable } from './components/ScreenerTable';
 import { SectorHeatmap } from './components/SectorHeatmap';
@@ -71,7 +69,6 @@ import type {
   Mt5StatusResponse,
   NavSection,
   OISummaryItem,
-  OISummaryResponse,
   ScannerPreset,
   SortField,
   StockQuote,
@@ -232,7 +229,6 @@ const NAV_ITEMS: { id: NavSection; label: string }[] = [
   { id: 'screener', label: 'Screener' },
   { id: 'autopilot', label: 'Auto-Pilot' },
   { id: 'pnl', label: 'P&L' },
-  { id: 'oi', label: 'OI Pulse' },
   { id: 'gold', label: 'Gold' },
   { id: 'crypto', label: 'Crypto' },
   { id: 'charts', label: 'Charts' },
@@ -293,16 +289,16 @@ function loadPersisted(): PersistedState {
 }
 
 function buildStarterAlerts(stocks: StockQuote[]): AlertRule[] {
-  const reliance = stocks.find((s) => s.symbol === 'RELIANCE');
+  const aapl = stocks.find((s) => s.symbol === 'AAPL');
   const nvda = stocks.find((s) => s.symbol === 'NVDA');
   const starter: AlertRule[] = [];
-  if (reliance) {
+  if (aapl) {
     starter.push({
-      id: 'starter-reliance-high',
-      symbol: reliance.symbol,
-      market: reliance.market,
+      id: 'starter-aapl-high',
+      symbol: aapl.symbol,
+      market: aapl.market,
       condition: 'price_above',
-      threshold: Math.round(reliance.price * 1.004 * 100) / 100,
+      threshold: Math.round(aapl.price * 1.004 * 100) / 100,
       note: 'Intraday breakout watch',
       enabled: true,
       oneShot: false,
@@ -341,7 +337,7 @@ export default function App() {
 
   const persisted = persistedRef.current;
 
-  const [market, setMarket] = useState<MarketCode>(persisted.market ?? 'NSE');
+  const [market, setMarket] = useState<MarketCode>('US');
   const [navSection, setNavSection] = useState<NavSection>('screener');
   const [theme, setTheme] = useState<'dark' | 'light'>(persisted.theme ?? 'dark');
   const [isLive, setIsLive] = useState(true);
@@ -370,12 +366,11 @@ export default function App() {
   const [tvInterval, setTvInterval] = useState<TradingViewInterval>('5');
   const [xauChartCandlesMap, setXauChartCandlesMap] = useState<Record<string, Candle[]>>({});
 
-  const [selectedSymbol, setSelectedSymbol] = useState<string>(() =>
-    (persisted.market ?? 'NSE') === 'NSE' ? 'RELIANCE' : 'NVDA',
-  );
+  const [selectedSymbol, setSelectedSymbol] = useState<string>('NVDA');
   const [watchlistArr, setWatchlistArr] = useState<string[]>(() => {
-    const raw = persisted.watchlist ?? ['RELIANCE', 'INFY', 'TMPV', 'NVDA'];
-    return raw.map((s) => (s === 'TATAMOTORS' ? 'TMPV' : s));
+    const validUs = new Set(initialStocksRef.current?.map((s) => s.symbol) ?? []);
+    const raw = (persisted.watchlist ?? []).filter((s) => validUs.has(s));
+    return raw.length > 0 ? raw : ['NVDA', 'AAPL', 'MSFT', 'TSLA'];
   });
   const [alerts, setAlerts] = useState<AlertRule[]>(
     persisted.alerts ?? buildStarterAlerts(initialStocksRef.current),
@@ -387,7 +382,7 @@ export default function App() {
   const [toasts, setToasts] = useState<AlertEvent[]>([]);
 
   const [modalOpen, setModalOpen] = useState(false);
-  const [modalSymbol, setModalSymbol] = useState('RELIANCE');
+  const [modalSymbol, setModalSymbol] = useState('NVDA');
   const [modalPresetPrice, setModalPresetPrice] = useState<number | undefined>(
     undefined,
   );
@@ -421,12 +416,7 @@ export default function App() {
     };
   });
 
-  const [oiFocusSymbol, setOiFocusSymbol] = useState<string>('NIFTY');
-  const [oiSummaryBySymbol, setOiSummaryBySymbol] = useState<Map<string, OISummaryItem>>(
-    () => new Map(),
-  );
-  const oiSummaryRef = useRef(oiSummaryBySymbol);
-  oiSummaryRef.current = oiSummaryBySymbol;
+  const oiSummaryRef = useRef<Map<string, OISummaryItem>>(new Map());
 
   // Gold Futures, XAUUSD Spot & Crypto BTC/ETH Auto-Pilot state & live refs
   const [autoPilotInitialDesk, setAutoPilotInitialDesk] = useState<'equities' | 'gold' | 'xauusd' | 'crypto' | 'mt5'>('equities');
@@ -502,15 +492,13 @@ export default function App() {
   const applyGuestLocalState = useCallback(() => {
     const guest = loadPersisted();
     guestSnapshotRef.current = guest;
-    setMarket(guest.market ?? 'NSE');
+    setMarket('US');
     setTheme(guest.theme ?? 'dark');
     setSoundEnabled(guest.soundEnabled ?? true);
     setOverlays(guest.overlays ?? DEFAULT_OVERLAYS);
-    setWatchlistArr(
-      (guest.watchlist ?? ['RELIANCE', 'INFY', 'TMPV', 'NVDA']).map((s) =>
-        s === 'TATAMOTORS' ? 'TMPV' : s,
-      ),
-    );
+    const validUs = new Set(initialStocksRef.current?.map((s) => s.symbol) ?? []);
+    const guestWatch = (guest.watchlist ?? []).filter((s) => validUs.has(s));
+    setWatchlistArr(guestWatch.length > 0 ? guestWatch : ['NVDA', 'AAPL', 'MSFT', 'TSLA']);
     setAlerts(guest.alerts ?? buildStarterAlerts(initialStocksRef.current ?? []));
     setAlertHistory(guest.alertHistory ?? []);
     const saved = guest.autoPilot;
@@ -615,10 +603,12 @@ export default function App() {
         unsubAccount = subscribeUserAccount(user.uid, {
           onProfile: (profile) => {
             if (!active) return;
-            setMarket(profile.market);
+            setMarket('US');
             setTheme(profile.theme);
             setSoundEnabled(profile.soundEnabled);
-            setWatchlistArr(profile.watchlist);
+            const validUs = new Set(initialStocksRef.current?.map((s) => s.symbol) ?? []);
+            const filteredWatch = profile.watchlist.filter((s) => validUs.has(s));
+            setWatchlistArr(filteredWatch.length > 0 ? filteredWatch : ['NVDA', 'AAPL', 'MSFT', 'TSLA']);
             setOverlays(profile.overlays);
             setAutoPilot((prev) => ({
               ...prev,
@@ -893,7 +883,6 @@ export default function App() {
             const eligible = candidates.filter(
               (c) =>
                 c.qualified &&
-                (c.market !== 'NSE' || c.fnoAvailable === true) &&
                 !openSymbols.has(c.symbol) &&
                 !recentlyClosedSymbols.has(c.symbol),
             );
@@ -1977,9 +1966,9 @@ export default function App() {
         biasReport,
         sectorStats,
         autoPilot.rules,
-        oiSummaryBySymbol,
+        oiSummaryRef.current,
       ),
-    [marketStocks, biasReport, sectorStats, autoPilot.rules, oiSummaryBySymbol],
+    [marketStocks, biasReport, sectorStats, autoPilot.rules],
   );
 
   const openPositionsCount = useMemo(
@@ -2043,79 +2032,6 @@ export default function App() {
     () => top5FocusStocks.map((s) => s.symbol).join(','),
     [top5FocusStocks],
   );
-  const top5SymbolList = useMemo(
-    () => top5FocusStocks.map((s) => s.symbol),
-    [top5FocusStocks],
-  );
-  const allNseSymbolList = useMemo(
-    () =>
-      stocks
-        .filter((s) => s.market === 'NSE')
-        .map((s) => s.symbol)
-        .sort(),
-    [stocks],
-  );
-
-  const oiSummarySymbolsKey = useMemo(() => {
-    if (market !== 'NSE') return '';
-    const unique: string[] = [];
-    const seen = new Set<string>();
-    const push = (sym: string) => {
-      if (!sym || seen.has(sym) || unique.length >= 10) return;
-      seen.add(sym);
-      unique.push(sym);
-    };
-    // Always prioritize open NSE positions so active F&O MTM & exits stay live
-    for (const pos of autoPilot.openPositions) {
-      if (pos.market === 'NSE') push(pos.symbol);
-    }
-    // Then Top 5 focus stocks
-    for (const s of top5FocusStocks) {
-      if (s.market === 'NSE') push(s.symbol);
-    }
-    // Then highest-ranked Auto-Pilot candidates up to server cap (10)
-    for (const c of autoCandidates) {
-      if (c.market === 'NSE') push(c.symbol);
-    }
-    return unique.join(',');
-  }, [market, autoPilot.openPositions, top5FocusStocks, autoCandidates]);
-
-  // Lightweight live F&O summary (lot sizes, Futures & ATM Option LTPs, Change in OI) for active/top NSE symbols
-  useEffect(() => {
-    if (!user) {
-      setOiSummaryBySymbol(new Map());
-      return;
-    }
-    if (market !== 'NSE' || !oiSummarySymbolsKey) return;
-    let cancelled = false;
-    const loadSummary = async () => {
-      try {
-        const res = await fetch(
-          `/api/market/oi-summary?symbols=${encodeURIComponent(oiSummarySymbolsKey)}`,
-        );
-        if (!res.ok) return;
-        const data = (await res.json()) as OISummaryResponse;
-        if (cancelled || !Array.isArray(data.items)) return;
-        setOiSummaryBySymbol((prev) => {
-          const next = new Map(prev);
-          for (const item of data.items) {
-            next.set(item.symbol, item);
-          }
-          return next;
-        });
-      } catch {
-        // Keep existing cached summary on transient hiccup
-      }
-    };
-    void loadSummary();
-    const id = window.setInterval(() => {
-      void loadSummary();
-    }, 45_000);
-    return () => {
-      cancelled = true;
-      window.clearInterval(id);
-    };
-  }, [user, market, oiSummarySymbolsKey]);
 
   const presetCounts = useMemo(() => {
     const base =
@@ -2181,19 +2097,6 @@ export default function App() {
     }
     return map;
   }, [alerts]);
-
-  const handleMarketSwitch = (nextMarket: MarketCode) => {
-    setMarket(nextMarket);
-    setFilters((prev) => ({ ...prev, sector: 'All' }));
-    const first = stocks.find((s) => s.market === nextMarket);
-    if (first) setSelectedSymbol(first.symbol);
-    const currentUid = userRef.current?.uid;
-    if (currentUid) {
-      void saveUserPrefs(currentUid, { market: nextMarket }).catch(() =>
-        setSyncState('error'),
-      );
-    }
-  };
 
   const handleToggleTheme = () => {
     const next: 'dark' | 'light' = theme === 'dark' ? 'light' : 'dark';
@@ -2435,23 +2338,6 @@ export default function App() {
       return;
     }
     const nowMs = Date.now();
-    if (candidate.market === 'NSE' && candidate.fnoAvailable !== true) {
-      dispatchNotificationEvents([
-        {
-          id: `fno-only-${candidate.symbol}-${nowMs}`,
-          ruleId: 'autopilot',
-          symbol: candidate.symbol,
-          market: candidate.market,
-          condition: 'price_above',
-          threshold: candidate.entryPrice,
-          observedValue: candidate.entryPrice,
-          priceAtTrigger: candidate.entryPrice,
-          message: `F&O contract unavailable for ${candidate.symbol} — paper trading is Futures & Options only.`,
-          timestamp: nowMs,
-        },
-      ]);
-      return;
-    }
     const today = getTodayKey(nowMs);
     const current = autoPilotRef.current;
     const dailyCap = Math.max(1, Math.round(current.rules.maxTradesPerDay || 5));
@@ -2938,7 +2824,7 @@ export default function App() {
                 }`}
               >
                 <span>{item.label}</span>
-                {authReady && !user && (item.id === 'autopilot' || item.id === 'pnl' || item.id === 'oi') && (
+                {authReady && !user && (item.id === 'autopilot' || item.id === 'pnl') && (
                   <Lock
                     className="w-3 h-3 text-slate-400/80 self-center shrink-0"
                     aria-label="Login required"
@@ -3035,7 +2921,7 @@ export default function App() {
             >
               <span className="inline-flex items-center gap-1">
                 <span>{item.label}</span>
-                {authReady && !user && (item.id === 'autopilot' || item.id === 'pnl' || item.id === 'oi') && (
+                {authReady && !user && (item.id === 'autopilot' || item.id === 'pnl') && (
                   <Lock className="w-3 h-3 text-slate-400/80 shrink-0" aria-hidden="true" />
                 )}
               </span>
@@ -3048,26 +2934,12 @@ export default function App() {
       {/* Workspace utility toolbar below top bar */}
       <div className="px-4 lg:px-6 py-2 border-b border-slate-200/80 dark:border-slate-800/80 bg-white/75 dark:bg-[#0A101B] flex flex-col md:flex-row md:items-center md:justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          {/* Market switcher */}
+          {/* Market badge (US Equities) */}
           <div
-            className="flex items-center p-0.5 rounded-md bg-slate-200/75 dark:bg-slate-800/80"
-            role="group"
-            aria-label="Market exchange"
+            className="inline-flex items-center px-2.5 py-1 rounded-md bg-slate-200/75 dark:bg-slate-800/80 text-xs font-semibold text-slate-900 dark:text-white whitespace-nowrap shrink-0"
+            aria-label="Active equity market"
           >
-            {(['NSE', 'US'] as MarketCode[]).map((code) => (
-              <button
-                key={code}
-                type="button"
-                onClick={() => handleMarketSwitch(code)}
-                className={`px-2.5 py-1 text-xs font-semibold rounded transition-colors whitespace-nowrap shrink-0 ${
-                  market === code
-                    ? 'bg-white dark:bg-[#0F1725] text-slate-900 dark:text-white shadow-xs'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                }`}
-              >
-                {code === 'NSE' ? 'NSE India' : 'US Equities'}
-              </button>
-            ))}
+            US Equities
           </div>
 
           {/* Live XAU/USD Spot Quick-Jump into XAU/USD TradingView Chart */}
@@ -3279,11 +3151,6 @@ export default function App() {
               onClosePosition={handleClosePosition}
               onResetPaper={handleResetPaper}
               onViewChart={handleViewChartForSymbol}
-              oiSummaryBySymbol={oiSummaryBySymbol}
-              onOpenOI={(sym) => {
-                setOiFocusSymbol(sym);
-                setNavSection('oi');
-              }}
               onOpenPnL={() => setNavSection('pnl')}
               initialDesk={autoPilotInitialDesk}
               goldDesk={goldDeskData}
@@ -3343,29 +3210,6 @@ export default function App() {
               onClosePosition={handleClosePosition}
               onViewChart={handleViewChartForSymbol}
               onOpenAutoPilot={() => setNavSection('autopilot')}
-            />
-          ))}
-
-        {/* LIVE NSE CHANGE IN OI & OPTION CHAIN VIEW (LOGIN REQUIRED) */}
-        {navSection === 'oi' &&
-          (!authReady ? (
-            <div className="py-16 text-center text-xs text-slate-400">
-              Checking account session...
-            </div>
-          ) : !user ? (
-            <LoginGateCard
-              feature="oi"
-              signingIn={signingIn}
-              authError={authError}
-              onSignIn={() => void handleGoogleSignIn()}
-              onBackToScreener={() => setNavSection('screener')}
-            />
-          ) : (
-            <OIPulseView
-              initialSymbol={oiFocusSymbol}
-              topPickSymbols={market === 'NSE' ? top5SymbolList : []}
-              allNseSymbols={allNseSymbolList}
-              onViewChart={handleViewChartForSymbol}
             />
           ))}
 
@@ -3633,10 +3477,6 @@ export default function App() {
                   );
                 }}
               />
-
-              {market === 'NSE' && tvSymbol.startsWith('NSE:') && stockMap.has(selectedStock.symbol) && (
-                <MarketDepthPanel symbol={selectedStock.symbol} />
-              )}
             </div>
 
             <aside

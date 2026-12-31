@@ -55,7 +55,6 @@ function formatAssetPrice(price: number, symbol: string): string {
   if (!Number.isFinite(price)) return '—';
   if (symbol === 'EURUSD=X') return price.toFixed(4);
   if (symbol === '^TNX') return `${price.toFixed(3)}%`;
-  if (symbol === 'INR=X') return `₹${price.toFixed(2)}`;
   if (symbol === 'DX-Y.NYB' || symbol === '^VIX') return price.toFixed(2);
   if (symbol === '^GSPC') return price.toLocaleString('en-US', { maximumFractionDigits: 2 });
   return `$${price.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -211,11 +210,6 @@ export function GoldDeskView({
             )}
             {sentiment?.goldSilverRatio !== null && sentiment?.goldSilverRatio !== undefined && (
               <span className="whitespace-nowrap">Au/Ag {sentiment.goldSilverRatio.toFixed(1)}</span>
-            )}
-            {sentiment?.estimatedMcxPer10g !== null && sentiment?.estimatedMcxPer10g !== undefined && (
-              <span className="whitespace-nowrap">
-                Est. MCX ₹{sentiment.estimatedMcxPer10g.toLocaleString('en-IN')}/10g
-              </span>
             )}
           </div>
         </div>
@@ -436,12 +430,10 @@ export function GoldDeskView({
             </div>
             <div>
               <div className="text-[10px] font-sans uppercase tracking-wider text-slate-400">
-                Est. MCX / 10g
+                24H Range
               </div>
               <div className="mt-0.5 font-semibold text-slate-900 dark:text-white">
-                {sentiment?.estimatedMcxPer10g !== null && sentiment?.estimatedMcxPer10g !== undefined
-                  ? `₹${sentiment.estimatedMcxPer10g.toLocaleString('en-IN')}`
-                  : '—'}
+                {gold ? `$${gold.dayLow.toFixed(2)} – $${gold.dayHigh.toFixed(2)}` : '—'}
               </div>
             </div>
           </div>

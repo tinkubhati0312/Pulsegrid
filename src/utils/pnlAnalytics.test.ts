@@ -199,8 +199,8 @@ test('timeframe and instrument filters narrow P&L stats cleanly', () => {
 });
 
 test('compact currency and hold duration formatters handle edge cases', () => {
-  assert.equal(formatCompactPnL(125_000, 'NSE'), '+₹1.25L');
-  assert.equal(formatCompactPnL(-2_400, 'NSE'), '-₹2.4K');
+  assert.equal(formatCompactPnL(125_000, 'US'), '+$125.0K');
+  assert.equal(formatCompactPnL(-2_400, 'US'), '-$2.4K');
   assert.equal(formatCompactPnL(12_500, 'US'), '+$12.5K');
   assert.equal(formatHoldDuration(0.5), '30s');
   assert.equal(formatHoldDuration(42), '42m');

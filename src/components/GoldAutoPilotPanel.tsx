@@ -859,11 +859,6 @@ export function GoldAutoPilotPanel({
             <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
               Step 2 · Gold Account &amp; Event Guard
             </span>
-            {goldEval.estimatedMcxPer10g !== null && (
-              <span className="text-[11px] font-mono-num text-slate-500 dark:text-slate-400">
-                Est. MCX ₹{goldEval.estimatedMcxPer10g.toLocaleString('en-IN')}/10g
-              </span>
-            )}
           </div>
 
           <div className="grid grid-cols-2 gap-3">

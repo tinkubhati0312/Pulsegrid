@@ -441,9 +441,8 @@ export function aggregateSectorStats(stocks: StockQuote[]): SectorStat[] {
   return stats.sort((a, b) => b.avgChangePct - a.avgChangePct);
 }
 
-export function formatPrice(value: number, market: MarketCode): string {
-  const currency = market === 'NSE' ? '₹' : '$';
-  return `${currency}${value.toLocaleString(market === 'NSE' ? 'en-IN' : 'en-US', {
+export function formatPrice(value: number, _market: MarketCode): string {
+  return `$${value.toLocaleString('en-US', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })}`;

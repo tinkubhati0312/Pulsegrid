@@ -276,7 +276,7 @@ export function AutoPilotView({
     URL.revokeObjectURL(url);
   };
 
-  const currencyLabel = market === 'NSE' ? '₹' : '$';
+  const currencyLabel = '$';
 
   const showGoldSwitcher = Boolean(goldRules && onUpdateGoldRules && onExecuteGoldPlan && onResetGoldPaper);
   const showXauSwitcher = Boolean(
@@ -307,7 +307,7 @@ export function AutoPilotView({
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
               }`}
             >
-              Equities F&amp;O ({market})
+              US Equities ({market})
             </button>
             {showGoldSwitcher && (
               <button
@@ -823,7 +823,7 @@ export function AutoPilotView({
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <div>
               <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                Step 1 · Market Bias Engine ({market === 'NSE' ? 'NIFTY / BANKNIFTY' : 'S&P / NASDAQ'})
+                Step 1 · Market Bias Engine (S&amp;P / NASDAQ)
               </div>
               <div className={`mt-1 flex items-center gap-2 text-xl font-bold font-mono-num ${biasColorClass}`}>
                 {biasReport.bias === 'bullish' && <ArrowUpRight className="w-5 h-5" aria-hidden="true" />}
@@ -1043,7 +1043,7 @@ export function AutoPilotView({
                 {displayedCandidates.map((c) => {
                   const isOpen = openSymbolSet.has(c.symbol);
                   const slotFull = marketOpen.length >= rules.maxOpenPositions;
-                  const fnoReady = c.market !== 'NSE' || c.fnoAvailable === true;
+                  const fnoReady = true;
                   const inst = c.instrumentType ?? 'FUT';
                   const isOption = inst === 'OPT_CE' || inst === 'OPT_PE';
                   const orderSide = isOption ? 'BUY' : c.side;
@@ -1230,17 +1230,6 @@ export function AutoPilotView({
                             )}
                           </button>
 
-                          {onOpenOI && c.market === 'NSE' && (
-                            <button
-                              type="button"
-                              onClick={() => onOpenOI(c.symbol)}
-                              title={`View Change in OI for ${c.symbol}`}
-                              aria-label={`View Change in OI for ${c.symbol}`}
-                              className="px-1.5 py-1 text-[10px] font-semibold rounded border border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 transition-colors"
-                            >
-                              OI
-                            </button>
-                          )}
 
                           <button
                             type="button"
