@@ -20,16 +20,15 @@ import { AutoPilotView } from './components/AutoPilotView';
 import { CryptoDeskView } from './components/CryptoDeskView';
 import { GoldDeskView } from './components/GoldDeskView';
 import { IntradayBoostBar } from './components/IntradayBoostBar';
-import { LiveChart } from './components/LiveChart';
 import { LoginGateCard } from './components/LoginGateCard';
 import { MarketDepthPanel } from './components/MarketDepthPanel';
+import { TradingViewChartPanel } from './components/TradingViewChartPanel';
 import { MarketPulseStrip } from './components/MarketPulseStrip';
 import { OIPulseView } from './components/OIPulseView';
 import { PnLAccountView } from './components/PnLAccountView';
 import { ScreenerTable } from './components/ScreenerTable';
 import { SectorHeatmap } from './components/SectorHeatmap';
 import { ToastStack } from './components/ToastStack';
-import { XauUsdDomPanel } from './components/XauUsdDomPanel';
 import { auth, signInWithGoogle, signOutUser } from './firebase';
 import {
   clearAlertHistoryBatch,
@@ -64,7 +63,6 @@ import type {
   GoldDeskResponse,
   GoldNewsResponse,
   GoldVenueCode,
-  MarketChartResponse,
   MarketCode,
   MarketIndex,
   MarketQuotesResponse,
@@ -82,6 +80,10 @@ import type {
   XauUsdResponse,
 } from './types/market';
 import { buildXauUsdStockQuote } from './utils/xauusdChart';
+import {
+  mapAppSymbolToTradingView,
+  type TradingViewInterval,
+} from './utils/tradingView';
 import {
   DEFAULT_GOLD_AUTO_RULES,
   computeGoldDailyStats,
@@ -102,6 +104,11 @@ import {
   type XauUsdAutoRules,
   type XauUsdTradePlan,
 } from './utils/xauusdAutoTrader';
+import {
+  canOpenGoldTrade,
+  compactReasonNote,
+  isAnyGoldPosition,
+} from './utils/goldGuard';
 import {
   DEFAULT_CRYPTO_AUTO_RULES,
   computeCryptoDailyStats,
@@ -359,14 +366,9 @@ export default function App() {
   const [lastFetchedAtMs, setLastFetchedAtMs] = useState<number | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
-  const [chartCandlesMap, setChartCandlesMap] = useState<
-    Record<string, Candle[]>
-  >({});
-  const [chartLoading, setChartLoading] = useState(false);
-  const [chartError, setChartError] = useState<string | null>(null);
-  const [chartInstrument, setChartInstrument] = useState<'equity' | 'xauusd'>('equity');
+  const [tvSymbol, setTvSymbol] = useState<string>('OANDA:XAUUSD');
+  const [tvInterval, setTvInterval] = useState<TradingViewInterval>('5');
   const [xauChartCandlesMap, setXauChartCandlesMap] = useState<Record<string, Candle[]>>({});
-  const [xauChartLoading, setXauChartLoading] = useState(false);
 
   const [selectedSymbol, setSelectedSymbol] = useState<string>(() =>
     (persisted.market ?? 'NSE') === 'NSE' ? 'RELIANCE' : 'NVDA',
@@ -1100,12 +1102,16 @@ export default function App() {
       const lossHalted = maxLossUsd > 0 && stats.total <= -maxLossUsd;
       const capHit = stats.tradesTaken >= Math.max(1, Math.round(gRules.maxTradesPerDay));
       const recentGoldClose = nextClosed.find(
-        (t) => isGoldFuturesPosition(t) && t.closedAt >= nowMs - 5 * 60_000,
+        (t) => isAnyGoldPosition(t) && t.closedAt >= nowMs - 5 * 60_000,
       );
+      const goldGate = evaluation.preferredPlan
+        ? canOpenGoldTrade(nextOpen, evaluation.preferredPlan.side)
+        : { allowed: false, blockedReason: null };
 
       if (
         gRules.enabled &&
         stats.openCount === 0 &&
+        goldGate.allowed &&
         !lossHalted &&
         !capHit &&
         !recentGoldClose &&
@@ -1124,7 +1130,10 @@ export default function App() {
           threshold: pos.entryPrice,
           observedValue: pos.entryPrice,
           priceAtTrigger: pos.entryPrice,
-          message: `Gold Auto ${pos.side} ${plan.contractLabel} · ${plan.lots}L (${plan.quantity} oz) @ $${pos.entryPrice.toFixed(2)} (SL $${pos.stopLoss.toFixed(2)})`,
+          message: compactReasonNote(
+            `Gold Auto ${pos.side} ${plan.contractLabel} @ $${pos.entryPrice.toFixed(2)} — ${plan.reason}`,
+            280,
+          ),
           timestamp: nowMs,
         });
       }
@@ -1350,12 +1359,16 @@ export default function App() {
         const lossHalted = maxLossUsd > 0 && stats.total <= -maxLossUsd;
         const capHit = stats.tradesTaken >= Math.max(1, Math.round(rules.maxTradesPerDay));
         const recentXauClose = nextClosed.find(
-          (t) => isXauUsdPosition(t) && t.closedAt >= nowMs - 5 * 60_000,
+          (t) => isAnyGoldPosition(t) && t.closedAt >= nowMs - 5 * 60_000,
         );
+        const xauGate = evaluation.preferredPlan
+          ? canOpenGoldTrade(nextOpen, evaluation.preferredPlan.side)
+          : { allowed: false, blockedReason: null };
 
         if (
           rules.enabled &&
           stats.openCount === 0 &&
+          xauGate.allowed &&
           !lossHalted &&
           !capHit &&
           !recentXauClose &&
@@ -1374,7 +1387,10 @@ export default function App() {
             threshold: pos.entryPrice,
             observedValue: pos.entryPrice,
             priceAtTrigger: pos.entryPrice,
-            message: `XAUUSD Auto ${pos.side} ${plan.lotCode}L (${plan.quantity} oz) @ $${pos.entryPrice.toFixed(2)} (SL $${pos.stopLoss.toFixed(2)})`,
+            message: compactReasonNote(
+              `XAUUSD Auto ${pos.side} ${plan.lotCode}L (${plan.quantity} oz) @ $${pos.entryPrice.toFixed(2)} — ${plan.reason}`,
+              280,
+            ),
             timestamp: nowMs,
           });
         }
@@ -1424,7 +1440,10 @@ export default function App() {
         for (const pos of nextOpen) {
           if (isXauUsdPosition(pos) && !prevOpenById.has(pos.id)) {
             void createPositionDoc(currentUid, pos).catch(() => setSyncState('error'));
-            if (canMt5Mirror) {
+            const mt5HasOpposing = ap.openPositions.some(
+              (p) => isAnyGoldPosition(p) && p.side !== pos.side,
+            );
+            if (canMt5Mirror && !mt5HasOpposing) {
               const lots = Math.max(0.01, Math.round((pos.quantity / 100) * 100) / 100);
               fireMt5Mirror({
                 action: pos.side,
@@ -1529,9 +1548,7 @@ export default function App() {
 
   useEffect(() => {
     if (!authReady) return;
-    const isXauActive =
-      navSection === 'autopilot' ||
-      (navSection === 'charts' && chartInstrument === 'xauusd');
+    const isXauActive = navSection === 'autopilot' || navSection === 'gold';
     void runXauTick(xauVenue);
     if (!isLive) return;
     const pollMs = isXauActive ? 5_000 : 18_000;
@@ -1539,7 +1556,7 @@ export default function App() {
       void runXauTick();
     }, pollMs);
     return () => window.clearInterval(id);
-  }, [authReady, isLive, navSection, chartInstrument, xauVenue, runXauTick]);
+  }, [authReady, isLive, navSection, xauVenue, runXauTick]);
 
   // Live BTC & ETH Spot + Perpetual Futures polling & automated entry/exit engine
   const runCryptoTick = useCallback(
@@ -1878,52 +1895,12 @@ export default function App() {
     return () => window.clearInterval(id);
   }, [authReady, user, navSection, refreshMt5Status]);
 
-  // Fetch real per-timeframe intraday OHLCV candles when symbol or timeframe changes
+  // Fetch background XAU/USD candles exclusively for Auto-Pilot ATR/EMA calculations
   useEffect(() => {
-    let cancelled = false;
-    const chartKey = `${market}:${selectedSymbol}:${timeframe}`;
-
-    const loadChart = async () => {
-      setChartLoading(true);
-      setChartError(null);
-      try {
-        const res = await fetch(
-          `/api/market/chart?market=${encodeURIComponent(market)}&symbol=${encodeURIComponent(selectedSymbol)}&timeframe=${encodeURIComponent(timeframe)}`,
-        );
-        if (!res.ok) {
-          throw new Error(`Chart feed HTTP ${res.status}`);
-        }
-        const payload = (await res.json()) as MarketChartResponse;
-        if (!cancelled && Array.isArray(payload.candles) && payload.candles.length > 0) {
-          setChartCandlesMap((prev) => ({
-            ...prev,
-            [chartKey]: payload.candles,
-          }));
-        }
-      } catch {
-        if (!cancelled) {
-          setChartError('Showing latest cached bars');
-        }
-      } finally {
-        if (!cancelled) {
-          setChartLoading(false);
-        }
-      }
-    };
-
-    void loadChart();
-    return () => {
-      cancelled = true;
-    };
-  }, [market, selectedSymbol, timeframe]);
-
-  // Fetch multi-timeframe XAU/USD Spot OHLCV candlesticks when viewing XAUUSD in Charts
-  useEffect(() => {
-    if (navSection !== 'charts' || chartInstrument !== 'xauusd') return;
+    if (navSection !== 'autopilot') return;
     let cancelled = false;
 
     const loadXauChart = async () => {
-      setXauChartLoading(true);
       try {
         const res = await fetch(`/api/market/xauusd/chart?tf=${encodeURIComponent(timeframe)}`);
         if (!res.ok) return;
@@ -1936,22 +1913,19 @@ export default function App() {
         }
       } catch {
         // Keep cached XAU/USD candles if network hiccups
-      } finally {
-        if (!cancelled) setXauChartLoading(false);
       }
     };
 
     void loadXauChart();
     if (!isLive) return () => { cancelled = true; };
-    const pollMs = timeframe === '1m' ? 5_000 : 12_000;
     const id = window.setInterval(() => {
       void loadXauChart();
-    }, pollMs);
+    }, 15_000);
     return () => {
       cancelled = true;
       window.clearInterval(id);
     };
-  }, [navSection, chartInstrument, timeframe, isLive]);
+  }, [navSection, timeframe, isLive]);
 
   const watchlistSet = useMemo(() => new Set(watchlistArr), [watchlistArr]);
 
@@ -2197,7 +2171,7 @@ export default function App() {
     return found ?? marketStocks[0];
   }, [marketStocks, selectedSymbol]);
 
-  const activeChartStock = chartInstrument === 'xauusd' ? xauSpotStock : selectedStock;
+  const activeChartStock = tvSymbol === 'OANDA:XAUUSD' ? xauSpotStock : selectedStock;
 
   const alertCountBySymbol = useMemo(() => {
     const map = new Map<string, number>();
@@ -2421,17 +2395,15 @@ export default function App() {
   };
 
   const handleViewChartForSymbol = (symbol: string) => {
-    if (symbol.toUpperCase() === 'XAUUSD') {
-      setChartInstrument('xauusd');
-      setNavSection('charts');
-      return;
+    const clean = symbol.trim().toUpperCase();
+    const quote = stockMap.get(symbol) ?? stockMap.get(clean);
+    if (quote) {
+      if (quote.market !== market) setMarket(quote.market);
+      setSelectedSymbol(quote.symbol);
+      setTvSymbol(mapAppSymbolToTradingView(quote.symbol, quote.market));
+    } else {
+      setTvSymbol(mapAppSymbolToTradingView(clean));
     }
-    const quote = stockMap.get(symbol);
-    if (quote && quote.market !== market) {
-      setMarket(quote.market);
-    }
-    setChartInstrument('equity');
-    setSelectedSymbol(symbol);
     setNavSection('charts');
   };
 
@@ -2601,7 +2573,14 @@ export default function App() {
       biasAtEntry: pos.biasAtEntry,
       openedAt: pos.openedAt,
       closedAt: nowMs,
-      note: pos.t1Hit ? 'Closed manually (after T1 partial)' : 'Closed manually',
+      note: isAnyGoldPosition(pos) && pos.reason
+        ? compactReasonNote(
+            `${pos.t1Hit ? 'Manual close (post-T1)' : 'Manual close'} · ${pos.reason}`,
+            232,
+          )
+        : pos.t1Hit
+          ? 'Closed manually (after T1 partial)'
+          : 'Closed manually',
       instrumentType: pos.instrumentType ?? 'FUT',
       contractLabel: pos.contractLabel ?? `${pos.symbol} FUT`,
       lotSize: pos.lotSize ?? 1,
@@ -2704,7 +2683,24 @@ export default function App() {
     const today = getTodayKey(nowMs);
     const current = autoPilotRef.current;
     const stats = computeGoldDailyStats(current.openPositions, current.closedTrades, today);
-    if (stats.openCount > 0 || stats.tradesTaken >= Math.max(1, Math.round(goldRules.maxTradesPerDay))) {
+    const gate = canOpenGoldTrade(current.openPositions, plan.side);
+    if (!gate.allowed || stats.openCount > 0 || stats.tradesTaken >= Math.max(1, Math.round(goldRules.maxTradesPerDay))) {
+      if (gate.blockedReason) {
+        dispatchNotificationEvents([
+          {
+            id: `gold-blocked-${nowMs}`,
+            ruleId: 'autopilot',
+            symbol: 'GC=F',
+            market: 'US',
+            condition: 'price_above',
+            threshold: plan.entryPrice,
+            observedValue: plan.entryPrice,
+            priceAtTrigger: plan.entryPrice,
+            message: compactReasonNote(gate.blockedReason, 280),
+            timestamp: nowMs,
+          },
+        ]);
+      }
       return;
     }
     const bias = goldDeskRef.current?.sentiment.label ?? 'neutral';
@@ -2724,7 +2720,10 @@ export default function App() {
         threshold: pos.entryPrice,
         observedValue: pos.entryPrice,
         priceAtTrigger: pos.entryPrice,
-        message: `Gold Paper ${pos.side} ${plan.contractLabel} · ${plan.lots}L (${plan.quantity} oz) @ $${pos.entryPrice.toFixed(2)} (SL $${pos.stopLoss.toFixed(2)})`,
+        message: compactReasonNote(
+          `Gold Paper ${pos.side} ${plan.contractLabel} @ $${pos.entryPrice.toFixed(2)} — ${plan.reason}`,
+          280,
+        ),
         timestamp: nowMs,
       },
     ]);
@@ -2765,7 +2764,24 @@ export default function App() {
     const today = getTodayKey(nowMs);
     const current = autoPilotRef.current;
     const stats = computeXauUsdDailyStats(current.openPositions, current.closedTrades, today);
-    if (stats.openCount > 0 || stats.tradesTaken >= Math.max(1, Math.round(xauRules.maxTradesPerDay))) {
+    const gate = canOpenGoldTrade(current.openPositions, plan.side);
+    if (!gate.allowed || stats.openCount > 0 || stats.tradesTaken >= Math.max(1, Math.round(xauRules.maxTradesPerDay))) {
+      if (gate.blockedReason) {
+        dispatchNotificationEvents([
+          {
+            id: `xau-blocked-${nowMs}`,
+            ruleId: 'autopilot',
+            symbol: 'XAUUSD',
+            market: 'US',
+            condition: 'price_above',
+            threshold: plan.entryPrice,
+            observedValue: plan.entryPrice,
+            priceAtTrigger: plan.entryPrice,
+            message: compactReasonNote(gate.blockedReason, 280),
+            timestamp: nowMs,
+          },
+        ]);
+      }
       return;
     }
     const bias = xauRef.current?.sentiment.label ?? 'neutral';
@@ -2785,7 +2801,10 @@ export default function App() {
         threshold: pos.entryPrice,
         observedValue: pos.entryPrice,
         priceAtTrigger: pos.entryPrice,
-        message: `XAUUSD Paper ${pos.side} ${plan.lotCode}L (${plan.quantity} oz) @ $${pos.entryPrice.toFixed(2)} (SL $${pos.stopLoss.toFixed(2)})`,
+        message: compactReasonNote(
+          `XAUUSD Paper ${pos.side} ${plan.lotCode}L (${plan.quantity} oz) @ $${pos.entryPrice.toFixed(2)} — ${plan.reason}`,
+          280,
+        ),
         timestamp: nowMs,
       },
     ]);
@@ -3051,23 +3070,23 @@ export default function App() {
             ))}
           </div>
 
-          {/* Live XAU/USD Spot Quick-Jump into XAU/USD Chart */}
+          {/* Live XAU/USD Spot Quick-Jump into XAU/USD TradingView Chart */}
           <button
             type="button"
             onClick={() => {
-              setChartInstrument('xauusd');
+              setTvSymbol('OANDA:XAUUSD');
               setNavSection('charts');
             }}
-            title="Open live XAU/USD Spot candlestick chart & 10-layer DOM"
+            title="Open live XAU/USD TradingView chart"
             className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-xs transition-colors whitespace-nowrap shrink-0 ${
-              navSection === 'charts' && chartInstrument === 'xauusd'
+              navSection === 'charts' && tvSymbol === 'OANDA:XAUUSD'
                 ? 'border-amber-500/60 bg-amber-500/12 text-amber-700 dark:text-amber-300'
                 : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] text-slate-700 dark:text-slate-200 hover:border-amber-500/50'
             }`}
           >
             <span className="font-semibold text-amber-600 dark:text-amber-400">XAU/USD</span>
             <span className="font-mono-num font-semibold">
-              {xauData?.spot ? `$${xauData.spot.price.toFixed(2)}` : 'Spot Chart'}
+              {xauData?.spot ? `$${xauData.spot.price.toFixed(2)}` : 'Live Spot'}
             </span>
             {xauData?.spot && (
               <span
@@ -3363,7 +3382,7 @@ export default function App() {
               setNavSection('autopilot');
             }}
             onOpenXauChart={() => {
-              setChartInstrument('xauusd');
+              setTvSymbol('OANDA:XAUUSD');
               setNavSection('charts');
             }}
             onOpenAlertModal={(sym, price) => handleOpenAlertModal(sym, price)}
@@ -3375,8 +3394,6 @@ export default function App() {
           <CryptoDeskView
             data={cryptoData}
             isDark={isDark}
-            overlays={overlays}
-            onToggleOverlay={handleToggleOverlay}
             alerts={alerts}
             watchlist={watchlistSet}
             onToggleWatchlist={handleToggleWatchlist}
@@ -3384,6 +3401,10 @@ export default function App() {
             onOpenCryptoAutoPilot={() => {
               setAutoPilotInitialDesk('crypto');
               setNavSection('autopilot');
+            }}
+            onOpenChart={(symbol) => {
+              setTvSymbol(symbol);
+              setNavSection('charts');
             }}
             onRefreshDesk={() => void runCryptoTick(true)}
           />
@@ -3444,7 +3465,7 @@ export default function App() {
                 </div>
 
                 <span className="hidden xl:inline text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">
-                  Click any symbol to update chart · Double-click chart to alert
+                  Click any symbol to open TradingView Chart · Star to save to Watchlist
                 </span>
               </div>
 
@@ -3550,141 +3571,98 @@ export default function App() {
               </div>
             </div>
 
-            {/* Split Screener Table + Docked Live Chart */}
-            <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1.26fr)_minmax(440px,1fr)] gap-4 items-start">
-              <ScreenerTable
-                stocks={filteredStocks}
-                selectedSymbol={selectedStock.symbol}
-                onSelectSymbol={setSelectedSymbol}
-                watchlist={watchlistSet}
-                onToggleWatchlist={handleToggleWatchlist}
-                onOpenAlertModal={(sym) => handleOpenAlertModal(sym)}
-                alertCountBySymbol={alertCountBySymbol}
-                sortField={filters.sortField}
-                sortDirection={filters.sortDirection}
-                onSortChange={handleSortChange}
-                onResetFilters={() => {
-                  setFilters(DEFAULT_FILTER);
-                  if (navSection === 'watchlist' && watchlistArr.length === 0) {
-                    setNavSection('screener');
-                  }
-                }}
-                emptyTitle={
-                  navSection === 'watchlist' && watchlistArr.length === 0
-                    ? 'Your watchlist is empty'
-                    : 'No stocks match your current filters'
+            {/* Full-Width Screener / Watchlist Table (Charts live exclusively on the Charts tab) */}
+            <ScreenerTable
+              stocks={filteredStocks}
+              selectedSymbol={selectedStock.symbol}
+              onSelectSymbol={setSelectedSymbol}
+              onViewChart={handleViewChartForSymbol}
+              watchlist={watchlistSet}
+              onToggleWatchlist={handleToggleWatchlist}
+              onOpenAlertModal={(sym) => handleOpenAlertModal(sym)}
+              alertCountBySymbol={alertCountBySymbol}
+              sortField={filters.sortField}
+              sortDirection={filters.sortDirection}
+              onSortChange={handleSortChange}
+              onResetFilters={() => {
+                setFilters(DEFAULT_FILTER);
+                if (navSection === 'watchlist' && watchlistArr.length === 0) {
+                  setNavSection('screener');
                 }
-                emptyDescription={
-                  navSection === 'watchlist' && watchlistArr.length === 0
-                    ? 'Star any stock in the Screener to track it here with live charts.'
-                    : 'Adjust your search query, scanner preset, or threshold filters to see matching symbols.'
-                }
-                compact
-              />
-
-              <div className="xl:sticky xl:top-20">
-                <LiveChart
-                  stock={selectedStock}
-                  timeframe={timeframe}
-                  onTimeframeChange={setTimeframe}
-                  overlays={overlays}
-                  onToggleOverlay={handleToggleOverlay}
-                  alertsForStock={alerts.filter(
-                    (a) => a.symbol === selectedStock.symbol,
-                  )}
-                  isWatchlisted={watchlistSet.has(selectedStock.symbol)}
-                  onToggleWatchlist={handleToggleWatchlist}
-                  onOpenAlertModal={handleOpenAlertModal}
-                  onExpandChart={() => {
-                    setChartInstrument('equity');
-                    setNavSection('charts');
-                  }}
-                  isDark={isDark}
-                  height={370}
-                  externalCandles={
-                    chartCandlesMap[`${market}:${selectedStock.symbol}:${timeframe}`]
-                  }
-                  chartLoading={chartLoading}
-                  chartError={chartError}
-                />
-              </div>
-            </div>
+              }}
+              emptyTitle={
+                navSection === 'watchlist' && watchlistArr.length === 0
+                  ? 'Your watchlist is empty'
+                  : 'No stocks match your current filters'
+              }
+              emptyDescription={
+                navSection === 'watchlist' && watchlistArr.length === 0
+                  ? 'Star any stock in the Screener to track it here and open it in TradingView Charts.'
+                  : 'Adjust your search query, scanner preset, or threshold filters to see matching symbols.'
+              }
+            />
           </div>
         )}
 
-        {/* DEDICATED FULL CHARTS VIEW (EQUITIES + XAU/USD SPOT + DOM) */}
+        {/* DEDICATED TRADINGVIEW CHARTS TAB (SEARCH ANY SYMBOL) */}
         {navSection === 'charts' && (
           <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_292px] gap-4 items-start">
             <div className="space-y-4 min-w-0">
-              <LiveChart
-                stock={activeChartStock}
-                timeframe={timeframe}
-                onTimeframeChange={setTimeframe}
-                overlays={overlays}
-                onToggleOverlay={handleToggleOverlay}
-                alertsForStock={alerts.filter(
-                  (a) => a.symbol === activeChartStock.symbol,
-                )}
-                isWatchlisted={watchlistSet.has(activeChartStock.symbol)}
-                onToggleWatchlist={handleToggleWatchlist}
-                onOpenAlertModal={handleOpenAlertModal}
+              <TradingViewChartPanel
+                symbol={tvSymbol}
+                onSelectSymbol={setTvSymbol}
+                interval={tvInterval}
+                onIntervalChange={setTvInterval}
                 isDark={isDark}
-                height={470}
-                externalCandles={
-                  chartInstrument === 'xauusd'
-                    ? xauChartCandlesMap[timeframe]
-                    : chartCandlesMap[`${market}:${selectedStock.symbol}:${timeframe}`]
-                }
-                chartLoading={
-                  chartInstrument === 'xauusd'
-                    ? xauChartLoading && !(xauChartCandlesMap[timeframe]?.length)
-                    : chartLoading
-                }
-                chartError={chartInstrument === 'xauusd' ? null : chartError}
+                onOpenAlertModal={() => {
+                  const baseSym = tvSymbol.includes(':') ? tvSymbol.split(':')[1] : tvSymbol;
+                  handleOpenAlertModal(
+                    tvSymbol === 'OANDA:XAUUSD'
+                      ? 'XAUUSD'
+                      : tvSymbol === 'OKX:BTCUSDT'
+                        ? 'BTC-SPOT'
+                        : tvSymbol === 'OKX:BTCUSDT.P'
+                          ? 'BTC-FUT'
+                          : tvSymbol === 'OKX:ETHUSDT'
+                            ? 'ETH-SPOT'
+                            : tvSymbol === 'OKX:ETHUSDT.P'
+                              ? 'ETH-FUT'
+                              : stockMap.has(baseSym)
+                                ? baseSym
+                                : selectedStock.symbol,
+                  );
+                }}
               />
 
-              {chartInstrument === 'xauusd' ? (
-                <XauUsdDomPanel
-                  orderBook={xauData?.orderBook ?? null}
-                  venue={xauVenue}
-                  onVenueChange={(v) => {
-                    setXauVenue(v);
-                    void runXauTick(v);
-                  }}
-                  isDark={isDark}
-                  loading={!xauData}
-                />
-              ) : (
-                market === 'NSE' && (
-                  <MarketDepthPanel symbol={selectedStock.symbol} />
-                )
+              {market === 'NSE' && tvSymbol.startsWith('NSE:') && stockMap.has(selectedStock.symbol) && (
+                <MarketDepthPanel symbol={selectedStock.symbol} />
               )}
             </div>
 
             <aside
-              aria-label="Symbol quick selector"
+              aria-label="TradingView quick selector"
               className="bg-white dark:bg-[#0F1725] border border-slate-200/90 dark:border-slate-800/90 rounded-lg overflow-hidden"
             >
-              {/* Pinned XAU/USD Spot Selector */}
-              <div className="p-2.5 border-b border-slate-200/80 dark:border-slate-800/80 bg-slate-50/70 dark:bg-[#0A101B]">
-                <div className="px-1.5 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                  Precious Metals Spot FX
+              {/* Pinned Global Metals & Crypto Quick Jump */}
+              <div className="p-2.5 border-b border-slate-200/80 dark:border-slate-800/80 bg-slate-50/70 dark:bg-[#0A101B] space-y-1.5">
+                <div className="px-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  Global FX &amp; Crypto
                 </div>
                 <button
                   type="button"
-                  onClick={() => setChartInstrument('xauusd')}
-                  className={`w-full px-3 py-2.5 rounded-md border flex items-center justify-between text-left transition-colors ${
-                    chartInstrument === 'xauusd'
+                  onClick={() => setTvSymbol('OANDA:XAUUSD')}
+                  className={`w-full px-3 py-2 rounded-md border flex items-center justify-between text-left transition-colors ${
+                    tvSymbol === 'OANDA:XAUUSD'
                       ? 'border-amber-500/70 bg-amber-500/12'
                       : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] hover:border-amber-500/50'
                   }`}
                 >
                   <div className="min-w-0">
                     <div className="text-xs font-bold text-amber-600 dark:text-amber-400">
-                      XAUUSD
+                      OANDA:XAUUSD
                     </div>
                     <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                      Spot Gold · 10L DOM
+                      Spot Gold / USD
                     </div>
                   </div>
                   <div className="text-right font-mono-num shrink-0">
@@ -3702,6 +3680,76 @@ export default function App() {
                     </div>
                   </div>
                 </button>
+
+                <button
+                  type="button"
+                  onClick={() => setTvSymbol('OKX:BTCUSDT.P')}
+                  className={`w-full px-3 py-2 rounded-md border flex items-center justify-between text-left transition-colors ${
+                    tvSymbol === 'OKX:BTCUSDT.P'
+                      ? 'border-blue-500/70 bg-blue-500/12'
+                      : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] hover:border-blue-500/50'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-blue-600 dark:text-blue-400">
+                      OKX:BTCUSDT.P
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                      Bitcoin Perp Swap
+                    </div>
+                  </div>
+                  <div className="text-right font-mono-num shrink-0">
+                    <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                      {cryptoData?.btcFutures
+                        ? `$${cryptoData.btcFutures.price.toLocaleString('en-US', { maximumFractionDigits: 0 })}`
+                        : 'Live'}
+                    </div>
+                    <div
+                      className={`text-[11px] ${
+                        (cryptoData?.btcFutures?.changePct ?? 0) >= 0
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : 'text-rose-600 dark:text-rose-400'
+                      }`}
+                    >
+                      {cryptoData?.btcFutures ? formatSignedPct(cryptoData.btcFutures.changePct) : '—'}
+                    </div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setTvSymbol('OKX:ETHUSDT.P')}
+                  className={`w-full px-3 py-2 rounded-md border flex items-center justify-between text-left transition-colors ${
+                    tvSymbol === 'OKX:ETHUSDT.P'
+                      ? 'border-blue-500/70 bg-blue-500/12'
+                      : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] hover:border-blue-500/50'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-blue-600 dark:text-blue-400">
+                      OKX:ETHUSDT.P
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                      Ethereum Perp Swap
+                    </div>
+                  </div>
+                  <div className="text-right font-mono-num shrink-0">
+                    <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                      {cryptoData?.ethFutures
+                        ? `$${cryptoData.ethFutures.price.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                        : 'Live'}
+                    </div>
+                    <div
+                      className={`text-[11px] ${
+                        (cryptoData?.ethFutures?.changePct ?? 0) >= 0
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : 'text-rose-600 dark:text-rose-400'
+                      }`}
+                    >
+                      {cryptoData?.ethFutures ? formatSignedPct(cryptoData.ethFutures.changePct) : '—'}
+                    </div>
+                  </div>
+                </button>
               </div>
 
               <div className="px-4 py-2.5 border-b border-slate-200/80 dark:border-slate-800/80 flex items-center justify-between">
@@ -3712,17 +3760,18 @@ export default function App() {
                   LTP / Chg
                 </span>
               </div>
-              <div className="max-h-[480px] overflow-y-auto grid-scroll divide-y divide-slate-100 dark:divide-slate-800/70">
+              <div className="max-h-[470px] overflow-y-auto grid-scroll divide-y divide-slate-100 dark:divide-slate-800/70">
                 {marketStocks.map((s) => {
-                  const active = chartInstrument === 'equity' && s.symbol === selectedStock.symbol;
+                  const mapped = mapAppSymbolToTradingView(s.symbol, s.market);
+                  const active = tvSymbol === mapped;
                   const up = s.changePct >= 0;
                   return (
                     <button
                       key={s.symbol}
                       type="button"
                       onClick={() => {
-                        setChartInstrument('equity');
                         setSelectedSymbol(s.symbol);
+                        setTvSymbol(mapped);
                       }}
                       className={`w-full px-4 py-2.5 flex items-center justify-between text-left transition-colors ${
                         active

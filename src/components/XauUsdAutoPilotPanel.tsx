@@ -40,6 +40,8 @@ import {
   type XauUsdAutoRules,
   type XauUsdTradePlan,
 } from '../utils/xauusdAutoTrader';
+import { canOpenGoldTrade, getActiveGoldExposure } from '../utils/goldGuard';
+import { GoldEntryLogicCard } from './GoldEntryLogicCard';
 import { XauUsdDomPanel } from './XauUsdDomPanel';
 
 interface XauUsdAutoPilotPanelProps {
@@ -367,7 +369,11 @@ export function XauUsdAutoPilotPanel({
   const maxDailyLossUsd = (rules.capital * rules.maxDailyLossPct) / 100;
   const lossHalted = maxDailyLossUsd > 0 && dailyStats.total <= -maxDailyLossUsd;
   const tradeCapHit = dailyStats.tradesTaken >= Math.max(1, Math.round(rules.maxTradesPerDay));
-  const hasOpenXau = xauOpen.length > 0;
+  const goldExposure = useMemo(
+    () => getActiveGoldExposure(openPositions),
+    [openPositions],
+  );
+  const hasAnyGoldOpen = goldExposure.count > 0;
 
   const biasColor =
     xauEval.bias === 'bullish'
@@ -609,6 +615,18 @@ export function XauUsdAutoPilotPanel({
           <ShieldAlert className="w-4 h-4 shrink-0" aria-hidden="true" />
           <span>
             <strong>Daily XAUUSD trade limit reached ({dailyStats.tradesTaken} / {rules.maxTradesPerDay}).</strong> New entries locked for today.
+          </span>
+        </div>
+      )}
+
+      {hasAnyGoldOpen && (
+        <div
+          role="status"
+          className="p-3 rounded-lg border border-amber-500/40 bg-amber-50 dark:bg-amber-500/10 flex items-center gap-2.5 text-xs text-amber-800 dark:text-amber-300"
+        >
+          <ShieldAlert className="w-4 h-4 shrink-0" aria-hidden="true" />
+          <span>
+            <strong>One-Direction Gold Lock Active:</strong> {goldExposure.summaryLabel}. Simultaneous opposing BUY &amp; SELL or duplicate entries across XAUUSD Spot and GC=F Futures are blocked until closed.
           </span>
         </div>
       )}
@@ -1035,6 +1053,19 @@ export function XauUsdAutoPilotPanel({
         </div>
       </div>
 
+      {/* Explained Entry Logic Card */}
+      {selectedPlan && (
+        <GoldEntryLogicCard
+          title={selectedPlan.explanationTitle}
+          summary={selectedPlan.explanationSummary}
+          side={selectedPlan.side}
+          qualified={selectedPlan.qualified}
+          steps={selectedPlan.explanationSteps}
+          exposure={goldExposure}
+          activePosition={!selectedPlanId && xauOpen.length > 0 ? xauOpen[0] : null}
+        />
+      )}
+
       {/* Row 3: Automated XAUUSD Trade Setups */}
       <section
         aria-label="Automated XAUUSD trade setups"
@@ -1078,8 +1109,9 @@ export function XauUsdAutoPilotPanel({
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-xs">
                 {xauEval.plans.map((plan) => {
+                  const entryGate = canOpenGoldTrade(openPositions, plan.side);
                   const canEnter =
-                    !hasOpenXau && !lossHalted && !tradeCapHit && !xauEval.macroBlackout.active;
+                    entryGate.allowed && !lossHalted && !tradeCapHit && !xauEval.macroBlackout.active;
                   const sideCls =
                     plan.side === 'BUY'
                       ? 'text-emerald-600 dark:text-emerald-400'
@@ -1200,14 +1232,19 @@ export function XauUsdAutoPilotPanel({
                                   : 'bg-rose-600 border-rose-600 text-white hover:bg-rose-700'
                             }`}
                           >
-                            {hasOpenXau ? 'Open' : `Paper ${plan.side}`}
+                            {hasAnyGoldOpen
+                              ? goldExposure.activeSide && goldExposure.activeSide !== plan.side
+                                ? `Locked (${goldExposure.activeSide})`
+                                : 'Open'
+                              : `Paper ${plan.side}`}
                           </button>
                           {onPunchMt5 && (
                             <button
                               type="button"
                               disabled={
                                 mt5BusyId === plan.id ||
-                                Boolean(mt5Status?.settings.killSwitchActive)
+                                Boolean(mt5Status?.settings.killSwitchActive) ||
+                                (hasAnyGoldOpen && goldExposure.activeSide !== plan.side)
                               }
                               onClick={(e) => {
                                 e.stopPropagation();
@@ -1359,6 +1396,12 @@ export function XauUsdAutoPilotPanel({
                             : `Opened ${formatTimeShort(pos.openedAt)}`}
                           {pos.counterTrend ? ' · DOM Scalp' : ''}
                         </div>
+                        {pos.reason && (
+                          <div className="mt-1 text-[10.5px] leading-snug text-slate-600 dark:text-slate-300 max-w-[340px]">
+                            <span className="font-semibold text-amber-600 dark:text-amber-400">Logic: </span>
+                            {pos.reason}
+                          </div>
+                        )}
                       </td>
                       <td
                         className={`py-2.5 px-2.5 font-bold font-mono-num whitespace-nowrap ${
@@ -1493,8 +1536,15 @@ export function XauUsdAutoPilotPanel({
                       {t.pnl >= 0 ? '+' : ''}
                       {fmtUsd(t.pnl)}
                     </td>
-                    <td className="py-2.5 px-3 text-slate-600 dark:text-slate-300">
-                      {EXIT_REASON_LABELS[t.exitReason]}
+                    <td className="py-2.5 px-3 text-slate-600 dark:text-slate-300 max-w-[280px]">
+                      <div className="font-medium text-slate-800 dark:text-slate-200">
+                        {EXIT_REASON_LABELS[t.exitReason]}
+                      </div>
+                      {t.note && (
+                        <div className="mt-0.5 text-[10.5px] leading-snug text-slate-500 dark:text-slate-400">
+                          {t.note}
+                        </div>
+                      )}
                     </td>
                   </tr>
                 ))}

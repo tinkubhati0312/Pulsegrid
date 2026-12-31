@@ -2,7 +2,9 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowDownRight,
   ArrowUpRight,
+  BellPlus,
   CalendarClock,
+  CandlestickChart,
   ExternalLink,
   Newspaper,
   Pause,
@@ -10,18 +12,11 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import type {
-  Candle,
-  ChartOverlays,
   GoldDeskResponse,
-  GoldIntradayPoint,
   GoldNewsCategory,
   GoldNewsResponse,
   GoldVenueCode,
-  Timeframe,
-  XauUsdChartResponse,
 } from '../types/market';
-import { buildXauUsdStockQuote } from '../utils/xauusdChart';
-import { LiveChart } from './LiveChart';
 import { XauUsdDomPanel } from './XauUsdDomPanel';
 
 interface GoldDeskViewProps {
@@ -88,169 +83,6 @@ function formatCalendarTime(iso: string): string {
   });
 }
 
-function GoldIntradayChart({
-  points,
-  prevClose,
-  isDark,
-}: {
-  points: GoldIntradayPoint[];
-  prevClose: number;
-  isDark: boolean;
-}) {
-  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
-  const width = 460;
-  const height = 220;
-  const padL = 54;
-  const padR = 12;
-  const padT = 16;
-  const padB = 24;
-  const plotW = width - padL - padR;
-  const plotH = height - padT - padB;
-
-  if (points.length === 0) {
-    return (
-      <div className="h-[220px] flex items-center justify-center text-xs text-slate-400">
-        Loading COMEX Gold intraday curve...
-      </div>
-    );
-  }
-
-  const prices = points.map((p) => p.price);
-  let minY = Math.min(...prices, prevClose > 0 ? prevClose : prices[0]);
-  let maxY = Math.max(...prices, prevClose > 0 ? prevClose : prices[0]);
-  if (maxY === minY) {
-    minY -= 2;
-    maxY += 2;
-  } else {
-    const pad = (maxY - minY) * 0.14;
-    minY -= pad;
-    maxY += pad;
-  }
-
-  const toX = (i: number) =>
-    points.length <= 1 ? padL + plotW / 2 : padL + (i / (points.length - 1)) * plotW;
-  const toY = (v: number) => padT + plotH - ((v - minY) / Math.max(1e-6, maxY - minY)) * plotH;
-
-  const last = points[points.length - 1];
-  const isUp = prevClose > 0 ? last.price >= prevClose : last.price >= points[0].price;
-  const stroke = isUp
-    ? isDark ? '#fbbf24' : '#d97706'
-    : isDark ? '#f87171' : '#dc2626';
-  const gridStroke = isDark ? '#1e293b' : '#e2e8f0';
-  const labelFill = isDark ? '#64748b' : '#94a3b8';
-
-  const linePath = points
-    .map((p, i) => `${i === 0 ? 'M' : 'L'} ${toX(i).toFixed(2)} ${toY(p.price).toFixed(2)}`)
-    .join(' ');
-  const areaPath =
-    points.length > 1
-      ? `${linePath} L ${toX(points.length - 1).toFixed(2)} ${(padT + plotH).toFixed(2)} L ${toX(0).toFixed(2)} ${(padT + plotH).toFixed(2)} Z`
-      : '';
-
-  const active = hoverIdx !== null && points[hoverIdx] ? points[hoverIdx] : null;
-  const yTicks = [maxY, (maxY + minY) / 2, minY];
-
-  return (
-    <div className="relative">
-      <svg
-        viewBox={`0 0 ${width} ${height}`}
-        className="w-full h-[220px] select-none overflow-visible"
-        role="img"
-        aria-label="COMEX Gold futures intraday price chart"
-        onMouseMove={(e) => {
-          const rect = e.currentTarget.getBoundingClientRect();
-          const relX = ((e.clientX - rect.left) / Math.max(1, rect.width)) * width;
-          const clamped = Math.max(padL, Math.min(width - padR, relX));
-          const idx = Math.round(((clamped - padL) / plotW) * (points.length - 1));
-          setHoverIdx(Math.max(0, Math.min(points.length - 1, idx)));
-        }}
-        onMouseLeave={() => setHoverIdx(null)}
-      >
-        <defs>
-          <linearGradient id="goldCurveFill" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor={stroke} stopOpacity={isDark ? 0.28 : 0.2} />
-            <stop offset="100%" stopColor={stroke} stopOpacity="0.01" />
-          </linearGradient>
-        </defs>
-
-        {yTicks.map((val, i) => {
-          const y = toY(val);
-          return (
-            <g key={i}>
-              <line x1={padL} x2={width - padR} y1={y} y2={y} stroke={gridStroke} strokeWidth="1" />
-              <text
-                x={padL - 7}
-                y={y + 4}
-                textAnchor="end"
-                fill={labelFill}
-                fontSize="10"
-                className="font-mono-num"
-              >
-                {val.toFixed(0)}
-              </text>
-            </g>
-          );
-        })}
-
-        {prevClose > 0 && (
-          <line
-            x1={padL}
-            x2={width - padR}
-            y1={toY(prevClose)}
-            y2={toY(prevClose)}
-            stroke={isDark ? '#475569' : '#94a3b8'}
-            strokeDasharray="4 4"
-            strokeWidth="1"
-          />
-        )}
-
-        {areaPath && <path d={areaPath} fill="url(#goldCurveFill)" />}
-        <path d={linePath} fill="none" stroke={stroke} strokeWidth="2" strokeLinejoin="round" />
-
-        {active && (
-          <g pointerEvents="none">
-            <line
-              x1={toX(hoverIdx!)}
-              x2={toX(hoverIdx!)}
-              y1={padT}
-              y2={padT + plotH}
-              stroke={isDark ? '#64748b' : '#94a3b8'}
-              strokeDasharray="3 3"
-              strokeWidth="1"
-            />
-            <circle
-              cx={toX(hoverIdx!)}
-              cy={toY(active.price)}
-              r={4.5}
-              fill={stroke}
-              stroke={isDark ? '#0F1725' : '#ffffff'}
-              strokeWidth="2"
-            />
-          </g>
-        )}
-
-        <text x={padL} y={height - 5} fill={labelFill} fontSize="9.5" textAnchor="start">
-          {new Date(points[0].time * 1000).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}
-        </text>
-        <text x={width - padR} y={height - 5} fill={labelFill} fontSize="9.5" textAnchor="end">
-          {new Date(last.time * 1000).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}
-        </text>
-      </svg>
-
-      {active && (
-        <div className="pointer-events-none absolute top-1 left-14 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-[#0A101B]/95 text-[11px] font-mono-num">
-          <span className="font-semibold text-slate-900 dark:text-white">
-            ${active.price.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-          </span>{' '}
-          <span className="text-slate-400">
-            · {new Date(active.time * 1000).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}
-          </span>
-        </div>
-      )}
-    </div>
-  );
-}
-
 export function GoldDeskView({
   isDark,
   onOpenGoldAutoPilot,
@@ -266,18 +98,6 @@ export function GoldDeskView({
   const [newsLoading, setNewsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [newsFilter, setNewsFilter] = useState<GoldNewsCategory>('ALL');
-  const [chartTab, setChartTab] = useState<'xauusd' | 'comex'>('xauusd');
-  const [xauTf, setXauTf] = useState<Timeframe>('5m');
-  const [xauCandles, setXauCandles] = useState<Candle[]>([]);
-  const [xauChartLoading, setXauChartLoading] = useState(true);
-  const [xauOverlays, setXauOverlays] = useState<ChartOverlays>({
-    vwap: true,
-    ema20: true,
-    ema50: false,
-    bollinger: false,
-    volume: true,
-    rsi: false,
-  });
 
   const fetchDesk = useCallback(async (targetVenue: GoldVenueCode, force = false) => {
     try {
@@ -294,22 +114,6 @@ export function GoldDeskView({
     }
   }, []);
 
-  const fetchXauCandles = useCallback(async (tf: Timeframe, force = false) => {
-    try {
-      const qs = `tf=${encodeURIComponent(tf)}${force ? '&force=1' : ''}`;
-      const res = await fetch(`/api/market/xauusd/chart?${qs}`);
-      if (!res.ok) return;
-      const json = (await res.json()) as XauUsdChartResponse;
-      if (Array.isArray(json.candles) && json.candles.length > 0) {
-        setXauCandles(json.candles);
-      }
-    } catch {
-      // Retain existing candles during transient hiccup
-    } finally {
-      setXauChartLoading(false);
-    }
-  }, []);
-
   const fetchNews = useCallback(async (force = false) => {
     try {
       const res = await fetch(`/api/market/gold-news${force ? '?force=1' : ''}`);
@@ -322,17 +126,6 @@ export function GoldDeskView({
       setNewsLoading(false);
     }
   }, []);
-
-  useEffect(() => {
-    setXauChartLoading(true);
-    void fetchXauCandles(xauTf);
-    if (!liveOn) return;
-    const pollMs = xauTf === '1m' ? 5_000 : 12_000;
-    const id = window.setInterval(() => {
-      void fetchXauCandles(xauTf);
-    }, pollMs);
-    return () => window.clearInterval(id);
-  }, [xauTf, liveOn, fetchXauCandles]);
 
   useEffect(() => {
     void fetchDesk(venue);
@@ -371,10 +164,6 @@ export function GoldDeskView({
   }, [book]);
 
   const sentimentPct = sentiment ? ((sentiment.score + 100) / 200) * 100 : 50;
-  const xauStockQuote = useMemo(
-    () => buildXauUsdStockQuote(xauSpot, xauCandles),
-    [xauSpot, xauCandles],
-  );
 
   return (
     <div className="space-y-4">
@@ -475,7 +264,6 @@ export function GoldDeskView({
             type="button"
             onClick={() => {
               void fetchDesk(venue, true);
-              void fetchXauCandles(xauTf, true);
               void fetchNews(true);
             }}
             className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0A101B] text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
@@ -512,114 +300,161 @@ export function GoldDeskView({
         </div>
       )}
 
-      {/* Row 1: Interactive XAU/USD Candlestick Chart (or COMEX GC=F) | Live 10-Layer DOM */}
-      <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1.42fr)_minmax(340px,0.98fr)] gap-4 items-start">
-        <div className="space-y-2.5 min-w-0">
-          <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-            <div
-              role="group"
-              aria-label="Gold chart feed"
-              className="inline-flex items-center rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0A101B] p-0.5"
-            >
-              <button
-                type="button"
-                onClick={() => setChartTab('xauusd')}
-                aria-pressed={chartTab === 'xauusd'}
-                className={`px-3 py-1 text-xs font-semibold rounded transition-colors whitespace-nowrap ${
-                  chartTab === 'xauusd'
-                    ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                XAU/USD Spot Candles
-              </button>
-              <button
-                type="button"
-                onClick={() => setChartTab('comex')}
-                aria-pressed={chartTab === 'comex'}
-                className={`px-3 py-1 text-xs font-semibold rounded transition-colors whitespace-nowrap ${
-                  chartTab === 'comex'
-                    ? 'bg-blue-600/15 text-blue-700 dark:text-blue-300'
-                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                COMEX GC=F Curve
-              </button>
+      {/* Row 1: XAU/USD Spot & COMEX Benchmark Telemetry | Live 10-Layer DOM */}
+      <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1.2fr)_minmax(340px,1fr)] gap-4 items-start">
+        <section className="rounded-lg border border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-[#0F1725] p-5 flex flex-col gap-5">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                XAU/USD Spot · COMEX GC=F Benchmark
+              </div>
+              <div className="mt-1 flex flex-wrap items-baseline gap-2.5 font-mono-num">
+                <span className="text-3xl font-bold text-slate-900 dark:text-white">
+                  {xauSpot ? `$${xauSpot.price.toFixed(2)}` : gold ? `$${gold.price.toFixed(2)}` : '—'}
+                </span>
+                {xauSpot && (
+                  <span
+                    className={`inline-flex items-center gap-0.5 text-sm font-semibold ${
+                      xauSpot.changePct >= 0
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : 'text-rose-600 dark:text-rose-400'
+                    }`}
+                  >
+                    {xauSpot.changePct >= 0 ? (
+                      <ArrowUpRight className="w-4 h-4" aria-hidden="true" />
+                    ) : (
+                      <ArrowDownRight className="w-4 h-4" aria-hidden="true" />
+                    )}
+                    {xauSpot.change >= 0 ? '+' : ''}
+                    {xauSpot.change.toFixed(2)} ({xauSpot.changePct >= 0 ? '+' : ''}
+                    {xauSpot.changePct.toFixed(2)}%)
+                  </span>
+                )}
+              </div>
             </div>
-            {xauSpot && (
-              <span className="text-[11px] font-mono-num text-slate-500 dark:text-slate-400 whitespace-nowrap">
-                Bid ${xauSpot.bid.toFixed(2)} · Ask ${xauSpot.ask.toFixed(2)} · Spread ${xauSpot.spread.toFixed(2)}
+
+            <div className="flex flex-wrap items-center gap-2">
+              {onOpenAlertModal && xauSpot && (
+                <button
+                  type="button"
+                  onClick={() => onOpenAlertModal('XAUUSD', xauSpot.price)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0A101B] text-slate-700 dark:text-slate-200 hover:border-amber-500/60 transition-colors whitespace-nowrap"
+                >
+                  <BellPlus className="w-3.5 h-3.5 text-amber-500" aria-hidden="true" />
+                  Set Alert
+                </button>
+              )}
+              {onOpenXauChart && (
+                <button
+                  type="button"
+                  onClick={onOpenXauChart}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md border border-blue-500/40 bg-blue-600/10 text-blue-600 dark:text-blue-400 hover:bg-blue-600/15 transition-colors whitespace-nowrap"
+                >
+                  <CandlestickChart className="w-3.5 h-3.5" aria-hidden="true" />
+                  Open TradingView Chart
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* 24h Range Progress */}
+          {xauSpot && (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-[11px] font-mono-num text-slate-500 dark:text-slate-400">
+                <span>24h Low ${xauSpot.dayLow.toFixed(2)}</span>
+                <span className="text-slate-600 dark:text-slate-300 font-medium">
+                  Spot Range Position
+                </span>
+                <span>24h High ${xauSpot.dayHigh.toFixed(2)}</span>
+              </div>
+              <div className="h-2 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden relative">
+                <div
+                  className="h-full bg-amber-500 rounded-full"
+                  style={{
+                    width: `${Math.max(
+                      4,
+                      Math.min(
+                        100,
+                        ((xauSpot.price - xauSpot.dayLow) /
+                          Math.max(0.01, xauSpot.dayHigh - xauSpot.dayLow)) *
+                          100,
+                      ),
+                    )}%`,
+                  }}
+                />
+              </div>
+            </div>
+          )}
+
+          {/* Key Spot & COMEX Metrics Grid */}
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 pt-3 border-t border-slate-100 dark:border-slate-800 text-xs font-mono-num">
+            <div>
+              <div className="text-[10px] font-sans uppercase tracking-wider text-slate-400">
+                Spot Bid / Ask
+              </div>
+              <div className="mt-0.5 font-semibold text-slate-900 dark:text-white">
+                {xauSpot ? `$${xauSpot.bid.toFixed(2)} / $${xauSpot.ask.toFixed(2)}` : '—'}
+              </div>
+            </div>
+            <div>
+              <div className="text-[10px] font-sans uppercase tracking-wider text-slate-400">
+                Spread
+              </div>
+              <div className="mt-0.5 font-semibold text-slate-900 dark:text-white">
+                {xauSpot ? `$${xauSpot.spread.toFixed(2)}` : '—'}
+              </div>
+            </div>
+            <div>
+              <div className="text-[10px] font-sans uppercase tracking-wider text-slate-400">
+                COMEX GC=F / Prev
+              </div>
+              <div className="mt-0.5 font-semibold text-slate-900 dark:text-white">
+                {gold ? `$${gold.price.toFixed(2)} / $${gold.prevClose.toFixed(2)}` : '—'}
+              </div>
+            </div>
+            <div>
+              <div className="text-[10px] font-sans uppercase tracking-wider text-slate-400">
+                Futures Basis
+              </div>
+              <div className="mt-0.5 font-semibold text-amber-600 dark:text-amber-400">
+                {gold && xauSpot
+                  ? `${gold.price - xauSpot.price >= 0 ? '+' : ''}$${(gold.price - xauSpot.price).toFixed(2)}`
+                  : sentiment?.futuresBasis !== null && sentiment?.futuresBasis !== undefined
+                    ? `${sentiment.futuresBasis >= 0 ? '+' : ''}$${sentiment.futuresBasis.toFixed(2)}`
+                    : '—'}
+              </div>
+            </div>
+            <div>
+              <div className="text-[10px] font-sans uppercase tracking-wider text-slate-400">
+                Au / Ag Ratio
+              </div>
+              <div className="mt-0.5 font-semibold text-slate-900 dark:text-white">
+                {sentiment?.goldSilverRatio !== null && sentiment?.goldSilverRatio !== undefined
+                  ? sentiment.goldSilverRatio.toFixed(1)
+                  : '—'}
+              </div>
+            </div>
+            <div>
+              <div className="text-[10px] font-sans uppercase tracking-wider text-slate-400">
+                Est. MCX / 10g
+              </div>
+              <div className="mt-0.5 font-semibold text-slate-900 dark:text-white">
+                {sentiment?.estimatedMcxPer10g !== null && sentiment?.estimatedMcxPer10g !== undefined
+                  ? `₹${sentiment.estimatedMcxPer10g.toLocaleString('en-IN')}`
+                  : '—'}
+              </div>
+            </div>
+          </div>
+
+          <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+            <span>Charts are consolidated on the dedicated TradingView Charts tab.</span>
+            {gold && (
+              <span className="font-mono-num">
+                COMEX Range ${gold.dayLow.toFixed(2)} – ${gold.dayHigh.toFixed(2)}
               </span>
             )}
           </div>
-
-          {chartTab === 'xauusd' ? (
-            <LiveChart
-              stock={xauStockQuote}
-              timeframe={xauTf}
-              onTimeframeChange={setXauTf}
-              overlays={xauOverlays}
-              onToggleOverlay={(key) =>
-                setXauOverlays((prev) => ({ ...prev, [key]: !prev[key] }))
-              }
-              alertsForStock={[]}
-              isWatchlisted={false}
-              onToggleWatchlist={() => {
-                if (onOpenXauChart) onOpenXauChart();
-              }}
-              onOpenAlertModal={(sym, price) => {
-                if (onOpenAlertModal) onOpenAlertModal(sym, price);
-                else if (onOpenXauChart) onOpenXauChart();
-              }}
-              onExpandChart={onOpenXauChart}
-              isDark={isDark}
-              height={410}
-              externalCandles={xauCandles}
-              chartLoading={xauChartLoading && xauCandles.length === 0}
-            />
-          ) : (
-            <section className="rounded-lg border border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-[#0F1725] p-4 flex flex-col">
-              <div className="flex items-start justify-between gap-2 mb-2">
-                <div>
-                  <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                    COMEX Gold Futures (GC=F) Intraday
-                  </h3>
-                  <p className="text-[11px] text-slate-400">
-                    5-minute live futures curve vs previous settle
-                  </p>
-                </div>
-                {gold && (
-                  <div className="text-right font-mono-num text-[11px] text-slate-400 shrink-0 whitespace-nowrap">
-                    <div>H ${gold.dayHigh.toFixed(2)}</div>
-                    <div>L ${gold.dayLow.toFixed(2)}</div>
-                  </div>
-                )}
-              </div>
-              <div className="my-4">
-                <GoldIntradayChart
-                  points={desk?.goldCandles ?? []}
-                  prevClose={gold?.prevClose ?? 0}
-                  isDark={isDark}
-                />
-              </div>
-              <div className="mt-auto pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[11px] font-mono-num text-slate-400">
-                <span>Prev Settle ${gold ? gold.prevClose.toFixed(2) : '—'}</span>
-                <span>
-                  Day Chg{' '}
-                  <span
-                    className={
-                      (gold?.change ?? 0) >= 0
-                        ? 'text-emerald-600 dark:text-emerald-400'
-                        : 'text-rose-600 dark:text-rose-400'
-                    }
-                  >
-                    {gold ? `${gold.change >= 0 ? '+' : ''}${gold.change.toFixed(2)} (${gold.changePct >= 0 ? '+' : ''}${gold.changePct.toFixed(2)}%)` : '—'}
-                  </span>
-                </span>
-              </div>
-            </section>
-          )}
-        </div>
+        </section>
 
         {/* Order Book (DOM): full 10-layer institutional panel for XAU Perp, 5-layer view for physical gold tokens */}
         {venue === 'okx_xau' ? (

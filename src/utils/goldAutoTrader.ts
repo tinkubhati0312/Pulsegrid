@@ -12,6 +12,7 @@ import type {
   TradeSide,
 } from '../types/market.ts';
 import { computeUnrealizedPnL, getTodayKey } from './autoTrader.ts';
+import { compactReasonNote, type ExplanationStep } from './goldGuard.ts';
 
 function round2(n: number): number {
   if (!Number.isFinite(n)) return 0;
@@ -128,6 +129,9 @@ export interface GoldTradePlan {
   counterTrend: boolean;
   checks: SetupCheck[];
   reason: string;
+  explanationTitle: string;
+  explanationSummary: string;
+  explanationSteps: ExplanationStep[];
 }
 
 export interface GoldAutoEvaluation {
@@ -474,6 +478,69 @@ export function evaluateGoldAutoPilot(
     const qualified = biasOk && opts.triggered && !macroBlackout.active;
     const firstFailed = checks.find((c) => !c.passed);
 
+    const macroText = `Macro ${bias.toUpperCase()} (${score >= 0 ? '+' : ''}${score}${dxy ? `, DXY ${dxy.changePct >= 0 ? '+' : ''}${dxy.changePct.toFixed(2)}%` : ''}${us10y ? `, US10Y ${us10y.changePct >= 0 ? '+' : ''}${us10y.changePct.toFixed(2)}%` : ''})`;
+
+    const explanationSteps: ExplanationStep[] = [
+      {
+        factor: 'Macro Bias',
+        status: opts.counterTrend
+          ? checks[0].passed
+            ? 'warn'
+            : 'fail'
+          : bias === 'neutral'
+            ? 'warn'
+            : opts.side === macroAlignedSide
+              ? 'pass'
+              : 'fail',
+        detail: opts.counterTrend
+          ? checks[0].passed
+            ? `Counter-trend reversal confirmed: both DXY & US10Y reversed against ${bias.toUpperCase()} bias.`
+            : `Counter-trend blocked until BOTH DXY & US10Y reverse against ${bias.toUpperCase()} bias.`
+          : bias === 'neutral'
+            ? `Neutral macro score (${score >= 0 ? '+' : ''}${score}, need ±${minScore}). Waiting for clear direction.`
+            : `${macroText} confirms ${opts.side} direction.`,
+      },
+      {
+        factor: 'Price Structure',
+        status: opts.triggered ? 'pass' : 'fail',
+        detail: opts.triggerDetail,
+      },
+      {
+        factor: 'Spot DOM Check',
+        status:
+          (opts.side === 'BUY' && domBuyPct >= 50) || (opts.side === 'SELL' && domBuyPct <= 50)
+            ? 'pass'
+            : 'warn',
+        detail: `${domBuyPct.toFixed(1)}% Bid / ${(100 - domBuyPct).toFixed(1)}% Ask${domDivergence ? ` — ${domDivergence}` : ''}`,
+      },
+      {
+        factor: 'Risk & Exit Plan',
+        status: 'pass',
+        detail: `Entry $${roundTick(opts.entryPrice).toFixed(2)} · SL $${stopLoss.toFixed(2)} (risk $${sizing.riskAmount.toFixed(0)}) · T1 $${target1.toFixed(2)} (cut 50% & SL→Cost) · T2 $${target2.toFixed(2)} (${rrT2}R).`,
+      },
+      {
+        factor: 'Safety Guards',
+        status: macroBlackout.active ? 'fail' : 'pass',
+        detail: macroBlackout.active
+          ? `Paused for ${macroBlackout.event?.title ?? 'High-impact USD event'} (${macroBlackout.minutesAway}m).`
+          : 'Event guard clear · One-direction Gold lock active (no simultaneous BUY & SELL).',
+      },
+    ];
+
+    const explanationTitle = qualified
+      ? `Why ${opts.side} GC=F · ${opts.title}`
+      : `${opts.side} ${opts.title} · Waiting`;
+
+    const explanationSummary = qualified
+      ? `${opts.side} ${sizing.contract} triggered on ${opts.title} at $${roundTick(opts.entryPrice).toFixed(2)}: ${macroText}, ${opts.triggerDetail}, and Spot DOM reads ${domBuyPct.toFixed(1)}% Bid. SL $${stopLoss.toFixed(2)} (risk $${sizing.riskAmount.toFixed(0)}), 50% booked at T1 $${target1.toFixed(2)} (SL→Cost), runner to T2 $${target2.toFixed(2)}.`
+      : `Not triggered yet — waiting on ${firstFailed?.label ?? 'Trigger'} (${firstFailed?.detail ?? ''}). ${macroText}.`;
+
+    const reason = qualified
+      ? compactReasonNote(
+          `${opts.side} ${opts.title}: Score ${score >= 0 ? '+' : ''}${score} (${bias.toUpperCase()})${dxy ? `, DXY ${dxy.changePct >= 0 ? '+' : ''}${dxy.changePct.toFixed(2)}%` : ''} · ${opts.triggerDetail} · DOM ${domBuyPct.toFixed(0)}% Bid · SL $${stopLoss.toFixed(2)} / T1 $${target1.toFixed(2)} / T2 $${target2.toFixed(2)}`,
+        )
+      : compactReasonNote(`Waiting: ${firstFailed?.label ?? 'Trigger'} (${firstFailed?.detail ?? ''})`);
+
     return {
       id: opts.id,
       kind: opts.kind,
@@ -494,9 +561,10 @@ export function evaluateGoldAutoPilot(
       qualified,
       counterTrend: opts.counterTrend,
       checks,
-      reason: qualified
-        ? `${opts.side} ${sizing.contractLabel} · ${opts.title} · Macro ${score >= 0 ? '+' : ''}${score}`
-        : `Waiting: ${firstFailed?.label ?? 'Trigger'} (${firstFailed?.detail ?? ''})`,
+      reason,
+      explanationTitle,
+      explanationSummary,
+      explanationSteps,
     };
   };
 
@@ -618,10 +686,14 @@ export function evaluateGoldAutoPilot(
   } else if (rules.strategyMode === 'breakdown') {
     preferredPlan = brPlan;
   } else {
+    // Auto mode strictly follows macro-aligned setups; never whipsaws into counter-trend Reclaim
     preferredPlan =
-      plans.find((p) => p.qualified && !p.counterTrend) ??
-      plans.find((p) => p.qualified) ??
-      pbPlan;
+      plans.find(
+        (p) =>
+          p.qualified &&
+          !p.counterTrend &&
+          (macroAlignedSide === 'NONE' || p.side === macroAlignedSide),
+      ) ?? pbPlan;
   }
 
   return {

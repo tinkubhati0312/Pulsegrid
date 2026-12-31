@@ -1991,6 +1991,149 @@ app.get('/api/market/crypto/chart', async (req, res) => {
   }
 });
 
+// ---------------------------------------------------------------------------
+// TRADINGVIEW GLOBAL SYMBOL SEARCH PROXY (30s bounded LRU cache)
+// ---------------------------------------------------------------------------
+interface TvSearchCacheEntry {
+  expiresAt: number;
+  results: {
+    tvSymbol: string;
+    symbol: string;
+    description: string;
+    exchange: string;
+    type: string;
+    currency?: string;
+  }[];
+}
+const TV_SEARCH_CACHE_MAX = 150;
+const TV_SEARCH_ALLOWED_TYPES = new Set([
+  'stock',
+  'futures',
+  'forex',
+  'cfd',
+  'crypto',
+  'index',
+  'bond',
+  'economic',
+]);
+const tvSearchCache = new Map<string, TvSearchCacheEntry>();
+
+function stripTvHtml(input: string): string {
+  return input.replace(/<[^>]*>/g, '').trim();
+}
+
+app.get('/api/tradingview/search', async (req, res) => {
+  const rawQuery = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+  const query = rawQuery.slice(0, 48);
+  const rawType = typeof req.query.type === 'string' ? req.query.type.trim().toLowerCase() : '';
+  const searchType = TV_SEARCH_ALLOWED_TYPES.has(rawType) ? rawType : '';
+
+  if (!query) {
+    res.json({ query: '', results: [] });
+    return;
+  }
+
+  const cacheKey = `${query.toUpperCase()}|${searchType}`;
+  const cached = tvSearchCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    // Refresh LRU position
+    tvSearchCache.delete(cacheKey);
+    tvSearchCache.set(cacheKey, cached);
+    res.json({ query, results: cached.results });
+    return;
+  }
+
+  try {
+    const url = new URL('https://symbol-search.tradingview.com/symbol_search/v3/');
+    url.searchParams.set('text', query);
+    url.searchParams.set('hl', '0');
+    url.searchParams.set('exchange', '');
+    url.searchParams.set('lang', 'en');
+    url.searchParams.set('search_type', searchType);
+    url.searchParams.set('domain', 'production');
+    url.searchParams.set('sort_by_country', 'US');
+
+    const upstream = await fetch(url.toString(), {
+      headers: {
+        Origin: 'https://www.tradingview.com',
+        Referer: 'https://www.tradingview.com/',
+        Accept: 'application/json',
+        'User-Agent': 'Mozilla/5.0',
+      },
+      signal: AbortSignal.timeout(7000),
+    });
+
+    if (!upstream.ok) {
+      throw new Error(`TradingView search HTTP ${upstream.status}`);
+    }
+
+    const payload = (await upstream.json()) as {
+      symbols?: {
+        symbol?: string;
+        description?: string;
+        exchange?: string;
+        prefix?: string;
+        type?: string;
+        currency_code?: string;
+      }[];
+    };
+
+    const seen = new Set<string>();
+    const results: TvSearchCacheEntry['results'] = [];
+    for (const row of payload.symbols ?? []) {
+      const symbol = typeof row.symbol === 'string' ? stripTvHtml(row.symbol).toUpperCase() : '';
+      if (!symbol) continue;
+      const rawPrefix =
+        typeof row.prefix === 'string' && row.prefix.trim()
+          ? stripTvHtml(row.prefix)
+          : typeof row.exchange === 'string'
+            ? stripTvHtml(row.exchange)
+            : '';
+      const exchange = rawPrefix.toUpperCase().replace(/\s+/g, '');
+      const tvSymbol = exchange ? `${exchange}:${symbol}` : symbol;
+      if (seen.has(tvSymbol)) continue;
+      seen.add(tvSymbol);
+
+      const description =
+        typeof row.description === 'string' && row.description.trim()
+          ? stripTvHtml(row.description)
+          : symbol;
+      const type =
+        typeof row.type === 'string' && row.type.trim() ? row.type.trim().toLowerCase() : 'symbol';
+      const currency =
+        typeof row.currency_code === 'string' && row.currency_code.trim()
+          ? row.currency_code.trim().toUpperCase()
+          : undefined;
+
+      results.push({
+        tvSymbol,
+        symbol,
+        description,
+        exchange: exchange || 'GLOBAL',
+        type,
+        ...(currency ? { currency } : {}),
+      });
+      if (results.length >= 25) break;
+    }
+
+    if (tvSearchCache.size >= TV_SEARCH_CACHE_MAX) {
+      const oldestKey = tvSearchCache.keys().next().value;
+      if (oldestKey !== undefined) tvSearchCache.delete(oldestKey);
+    }
+    tvSearchCache.set(cacheKey, {
+      expiresAt: Date.now() + 30_000,
+      results,
+    });
+
+    res.json({ query, results });
+  } catch (err) {
+    res.status(502).json({
+      error: err instanceof Error ? err.message : 'Unable to reach TradingView symbol search.',
+      results: [],
+    });
+  }
+});
+
 app.get('/api/market/gold-news', async (req, res) => {
   const force = req.query.force === '1';
   if (!force && goldNewsCache && goldNewsCache.expiresAt > Date.now()) {

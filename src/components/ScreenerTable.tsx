@@ -5,6 +5,7 @@ import {
   ArrowUpDown,
   ArrowUpRight,
   BellPlus,
+  CandlestickChart,
   Star,
 } from 'lucide-react';
 import type {
@@ -17,7 +18,6 @@ import {
   formatSignedPct,
   formatVolume,
 } from '../utils/indicators';
-import { Sparkline } from './Sparkline';
 
 interface ScreenerTableProps {
   stocks: StockQuote[];
@@ -26,6 +26,7 @@ interface ScreenerTableProps {
   watchlist: Set<string>;
   onToggleWatchlist: (symbol: string) => void;
   onOpenAlertModal: (symbol: string) => void;
+  onViewChart?: (symbol: string) => void;
   alertCountBySymbol: Map<string, number>;
   sortField: SortField;
   sortDirection: SortDirection;
@@ -69,6 +70,7 @@ export function ScreenerTable({
   watchlist,
   onToggleWatchlist,
   onOpenAlertModal,
+  onViewChart,
   alertCountBySymbol,
   sortField,
   sortDirection,
@@ -144,14 +146,6 @@ export function ScreenerTable({
                   </button>
                 </th>
               ))}
-              {!compact && (
-                <th
-                  scope="col"
-                  className="px-3 py-2.5 text-[11px] font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap"
-                >
-                  Trend
-                </th>
-              )}
               <th
                 scope="col"
                 className="px-3 py-2.5 text-[11px] font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap"
@@ -162,7 +156,7 @@ export function ScreenerTable({
                 scope="col"
                 className="px-3 py-2.5 text-[11px] font-medium text-slate-500 dark:text-slate-400 text-right whitespace-nowrap"
               >
-                Alert
+                Actions
               </th>
             </tr>
           </thead>
@@ -212,7 +206,10 @@ export function ScreenerTable({
                   <td className="px-2.5 py-2.5 whitespace-nowrap">
                     <button
                       type="button"
-                      onClick={() => onSelectSymbol(stock.symbol)}
+                      onClick={() => {
+                        onSelectSymbol(stock.symbol);
+                        onViewChart?.(stock.symbol);
+                      }}
                       className="text-left group"
                     >
                       <div className="text-[13px] font-semibold text-slate-900 dark:text-slate-100 group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors">
@@ -289,11 +286,6 @@ export function ScreenerTable({
                       {formatSignedPct(stock.vwapDiffPct)}
                     </td>
                   )}
-                  {!compact && (
-                    <td className="px-2.5 py-2.5">
-                      <Sparkline data={stock.sparkline} positive={isUp} />
-                    </td>
-                  )}
                   <td className="px-2.5 py-2.5 whitespace-nowrap">
                     <span
                       className={`text-xs font-medium ${
@@ -313,21 +305,34 @@ export function ScreenerTable({
                     </span>
                   </td>
                   <td className="px-2.5 py-2.5 text-right whitespace-nowrap">
-                    <button
-                      type="button"
-                      onClick={() => onOpenAlertModal(stock.symbol)}
-                      aria-label={`Set alert for ${stock.symbol}`}
-                      className={`inline-flex items-center gap-1 px-2 py-1 rounded text-xs transition-colors ${
-                        alertCount > 0
-                          ? 'text-amber-600 dark:text-amber-400 hover:bg-amber-500/10'
-                          : 'text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-slate-100 dark:hover:bg-slate-800'
-                      }`}
-                    >
-                      <BellPlus className="w-3.5 h-3.5" aria-hidden="true" />
-                      {alertCount > 0 && (
-                        <span className="font-mono-num">{alertCount}</span>
+                    <div className="inline-flex items-center justify-end gap-1">
+                      {onViewChart && (
+                        <button
+                          type="button"
+                          onClick={() => onViewChart(stock.symbol)}
+                          aria-label={`Open ${stock.symbol} chart in TradingView`}
+                          title={`Open ${stock.symbol} in TradingView Charts`}
+                          className="inline-flex items-center p-1 rounded text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                        >
+                          <CandlestickChart className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
                       )}
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => onOpenAlertModal(stock.symbol)}
+                        aria-label={`Set alert for ${stock.symbol}`}
+                        className={`inline-flex items-center gap-1 px-2 py-1 rounded text-xs transition-colors ${
+                          alertCount > 0
+                            ? 'text-amber-600 dark:text-amber-400 hover:bg-amber-500/10'
+                            : 'text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        <BellPlus className="w-3.5 h-3.5" aria-hidden="true" />
+                        {alertCount > 0 && (
+                          <span className="font-mono-num">{alertCount}</span>
+                        )}
+                      </button>
+                    </div>
                   </td>
                 </tr>
               );

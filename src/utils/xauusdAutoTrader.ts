@@ -18,6 +18,7 @@ import {
   detectMacroBlackout,
   type GoldMacroLevels,
 } from './goldAutoTrader.ts';
+import { compactReasonNote, type ExplanationStep } from './goldGuard.ts';
 
 function round2(n: number): number {
   if (!Number.isFinite(n)) return 0;
@@ -159,6 +160,9 @@ export interface XauUsdTradePlan {
   qualified: boolean;
   checks: SetupCheck[];
   reason: string;
+  explanationTitle: string;
+  explanationSummary: string;
+  explanationSteps: ExplanationStep[];
 }
 
 export interface XauUsdAutoEvaluation {
@@ -499,10 +503,94 @@ export function evaluateXauUsdAutoPilot(
     );
     const sizing = sizeXauPosition(opts.entryPrice, riskPerOz, rules, opts.riskScale ?? 1);
     const isDomScalp = opts.kind === 'DOM_SCALP';
+    const domOpposesMacro =
+      isDomScalp && bias !== 'neutral' && opts.side !== macroAlignedSide;
     const checks = buildChecks(opts.side, opts.triggered, opts.triggerDetail, isDomScalp);
-    const coreGate = isDomScalp ? checks[0].passed : bias !== 'neutral' && opts.side === macroAlignedSide;
-    const qualified = coreGate && opts.triggered && !macroBlackout.active;
+    if (domOpposesMacro) {
+      checks[0] = {
+        label: 'Direction Lock',
+        passed: false,
+        detail: `DOM ${opts.side} opposes ${bias.toUpperCase()} macro (${score >= 0 ? '+' : ''}${score})`,
+      };
+    }
+    const coreGate = isDomScalp
+      ? checks[0].passed &&
+        !domOpposesMacro &&
+        (rules.strategyMode === 'dom_scalp' || domScalpTriggered(opts.side))
+      : bias !== 'neutral' && opts.side === macroAlignedSide;
+    const qualified = coreGate && opts.triggered && !macroBlackout.active && !domOpposesMacro;
     const firstFailed = checks.find((c) => !c.passed);
+
+    const macroText = dxy || us10y
+      ? `Macro ${bias.toUpperCase()} (${score >= 0 ? '+' : ''}${score}${dxy ? `, DXY ${dxy.changePct >= 0 ? '+' : ''}${dxy.changePct.toFixed(2)}%` : ''}${us10y ? `, US10Y ${us10y.changePct >= 0 ? '+' : ''}${us10y.changePct.toFixed(2)}%` : ''})`
+      : `Macro ${bias.toUpperCase()} (${score >= 0 ? '+' : ''}${score})`;
+
+    const domWallRef =
+      opts.side === 'BUY' ? domStats.strongestBidWall : domStats.strongestAskWall;
+    const domText =
+      domStats.totalBidOz + domStats.totalAskOz > 0
+        ? `${domStats.buyPressurePct.toFixed(1)}% Bid / ${(100 - domStats.buyPressurePct).toFixed(1)}% Ask (${domStats.domSignal}${domWallRef ? `, ${opts.side === 'BUY' ? 'Bid' : 'Ask'} wall $${domWallRef.price.toFixed(2)}` : ''})`
+        : 'Order book unavailable';
+
+    const explanationSteps: ExplanationStep[] = [
+      {
+        factor: 'Macro Bias',
+        status: domOpposesMacro
+          ? 'fail'
+          : bias === 'neutral'
+            ? 'warn'
+            : opts.side === macroAlignedSide
+              ? 'pass'
+              : 'warn',
+        detail: domOpposesMacro
+          ? `Blocked: DOM favors ${opts.side}, but macro bias is ${bias.toUpperCase()} (${score >= 0 ? '+' : ''}${score}). Avoiding counter-trend flip.`
+          : bias === 'neutral'
+            ? `Neutral macro score (${score >= 0 ? '+' : ''}${score}, need ±${minScore}).${dxy ? ` DXY ${dxy.changePct >= 0 ? '+' : ''}${dxy.changePct.toFixed(2)}%.` : ''}`
+            : `${macroText} aligns with ${opts.side}.`,
+      },
+      {
+        factor: 'Price Structure',
+        status: opts.triggered ? 'pass' : 'fail',
+        detail: opts.triggerDetail,
+      },
+      {
+        factor: '10L DOM Flow',
+        status: domSupports(opts.side) ? 'pass' : 'warn',
+        detail: domText,
+      },
+      {
+        factor: 'Risk & Exit Plan',
+        status: 'pass',
+        detail: `Entry $${roundTick(opts.entryPrice).toFixed(2)} · SL $${stopLoss.toFixed(2)} (risk $${sizing.riskAmount.toFixed(0)}) · T1 $${target1.toFixed(2)} (cut 50% & SL→Cost) · T2 $${target2.toFixed(2)} (${opts.rrT2}R).`,
+      },
+      {
+        factor: 'Safety Guards',
+        status: macroBlackout.active ? 'fail' : 'pass',
+        detail: macroBlackout.active
+          ? `Paused for ${macroBlackout.event?.title ?? 'High-impact USD event'} (${macroBlackout.minutesAway}m).`
+          : `Event guard clear · One-direction Gold lock active (no simultaneous BUY & SELL).`,
+      },
+    ];
+
+    const explanationTitle = qualified
+      ? `Why ${opts.side} XAUUSD · ${opts.title}`
+      : `${opts.side} ${opts.title} · ${domOpposesMacro ? 'Blocked (Bias Conflict)' : 'Waiting'}`;
+
+    const explanationSummary = qualified
+      ? `${opts.side} triggered on ${opts.title} at $${roundTick(opts.entryPrice).toFixed(2)}: ${macroText}, ${opts.triggerDetail}, and DOM reads ${domStats.buyPressurePct.toFixed(1)}% Bid. Risk $${sizing.riskAmount.toFixed(0)} with SL $${stopLoss.toFixed(2)}, 50% booked at T1 $${target1.toFixed(2)} (SL moved to cost), runner to T2 $${target2.toFixed(2)}.`
+      : domOpposesMacro
+        ? `Entry blocked because DOM leans ${opts.side} (${domStats.buyPressurePct.toFixed(1)}% Bid) while macro bias is ${bias.toUpperCase()} (${score >= 0 ? '+' : ''}${score}). Auto-Pilot refuses to flip opposite to the prevailing Gold direction.`
+        : `Not triggered yet — waiting on ${firstFailed?.label ?? 'Trigger'} (${firstFailed?.detail ?? ''}). ${macroText}.`;
+
+    const reason = qualified
+      ? compactReasonNote(
+          `${opts.side} ${opts.title}: Score ${score >= 0 ? '+' : ''}${score} (${bias.toUpperCase()})${dxy ? `, DXY ${dxy.changePct >= 0 ? '+' : ''}${dxy.changePct.toFixed(2)}%` : ''} · ${opts.triggerDetail} · DOM ${domStats.buyPressurePct.toFixed(0)}% Bid · SL $${stopLoss.toFixed(2)} / T1 $${target1.toFixed(2)} / T2 $${target2.toFixed(2)}`,
+        )
+      : compactReasonNote(
+          domOpposesMacro
+            ? `Blocked: DOM ${opts.side} conflicts with ${bias.toUpperCase()} bias (${score >= 0 ? '+' : ''}${score})`
+            : `Waiting: ${firstFailed?.label ?? 'Trigger'} (${firstFailed?.detail ?? ''})`,
+        );
 
     return {
       id: opts.id,
@@ -523,9 +611,10 @@ export function evaluateXauUsdAutoPilot(
       triggered: opts.triggered,
       qualified,
       checks,
-      reason: qualified
-        ? `${opts.side} ${sizing.contractLabel} · ${opts.title} · DOM ${domStats.buyPressurePct.toFixed(0)}% Bid`
-        : `Waiting: ${firstFailed?.label ?? 'Trigger'} (${firstFailed?.detail ?? ''})`,
+      reason,
+      explanationTitle,
+      explanationSummary,
+      explanationSteps,
     };
   };
 
@@ -631,9 +720,17 @@ export function evaluateXauUsdAutoPilot(
   } else if (rules.strategyMode === 'dom_scalp') {
     preferredPlan = domPlan;
   } else {
+    // Auto mode strictly stays aligned with the prevailing macro direction (never whipsaws into opposing scalps)
     preferredPlan =
-      plans.find((p) => p.qualified && p.kind !== 'DOM_SCALP') ??
-      plans.find((p) => p.qualified) ??
+      plans.find(
+        (p) =>
+          p.qualified &&
+          p.kind !== 'DOM_SCALP' &&
+          (macroAlignedSide === 'NONE' || p.side === macroAlignedSide),
+      ) ??
+      plans.find(
+        (p) => p.qualified && (macroAlignedSide === 'NONE' || p.side === macroAlignedSide),
+      ) ??
       pbPlan;
   }
 

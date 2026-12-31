@@ -1,39 +1,34 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   Activity,
   ArrowDownRight,
   ArrowUpRight,
+  BellPlus,
   Bot,
+  CandlestickChart,
   Coins,
   RefreshCw,
+  Star,
 } from 'lucide-react';
 import type {
   AlertRule,
-  Candle,
-  ChartOverlays,
-  CryptoChartResponse,
   CryptoDeskResponse,
   CryptoMarketTicker,
-  Timeframe,
 } from '../types/market';
-import {
-  cryptoTickerToStockQuote,
-  type CryptoDeskSymbol,
-} from '../utils/cryptoAutoTrader';
+import type { CryptoDeskSymbol } from '../utils/cryptoAutoTrader';
 import { formatSignedPct, formatTimeShort } from '../utils/indicators';
-import { LiveChart } from './LiveChart';
+import { mapAppSymbolToTradingView } from '../utils/tradingView';
 import { XauUsdDomPanel } from './XauUsdDomPanel';
 
 interface CryptoDeskViewProps {
   data: CryptoDeskResponse | null;
   isDark: boolean;
-  overlays: ChartOverlays;
-  onToggleOverlay: (key: keyof ChartOverlays) => void;
   alerts: AlertRule[];
   watchlist: Set<string>;
   onToggleWatchlist: (symbol: string) => void;
   onOpenAlertModal: (symbol: string, presetPrice?: number) => void;
   onOpenCryptoAutoPilot: () => void;
+  onOpenChart?: (tvSymbol: string) => void;
   onRefreshDesk?: () => void;
 }
 
@@ -64,20 +59,15 @@ function formatFundingCountdown(nextFundingTime?: number): string {
 export function CryptoDeskView({
   data,
   isDark,
-  overlays,
-  onToggleOverlay,
   alerts,
   watchlist,
   onToggleWatchlist,
   onOpenAlertModal,
   onOpenCryptoAutoPilot,
+  onOpenChart,
   onRefreshDesk,
 }: CryptoDeskViewProps) {
   const [selectedSymbol, setSelectedSymbol] = useState<CryptoDeskSymbol>('BTC-FUT');
-  const [timeframe, setTimeframe] = useState<Timeframe>('5m');
-  const [candlesMap, setCandlesMap] = useState<Record<string, Candle[]>>({});
-  const [chartLoading, setChartLoading] = useState(false);
-  const [chartError, setChartError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
   const instruments: {
@@ -122,56 +112,16 @@ export function CryptoDeskView({
 
   const asset = selectedSymbol.startsWith('ETH') ? 'ETH' : 'BTC';
   const mode = selectedSymbol.endsWith('-SPOT') ? 'SPOT' : 'FUT';
-  const chartKey = `${selectedSymbol}:${timeframe}`;
-
-  const loadChart = useCallback(
-    async (force = false) => {
-      setChartLoading(true);
-      setChartError(null);
-      try {
-        const res = await fetch(
-          `/api/market/crypto/chart?asset=${asset}&mode=${mode}&tf=${encodeURIComponent(timeframe)}${force ? '&force=1' : ''}`,
-        );
-        if (!res.ok) throw new Error(`Chart HTTP ${res.status}`);
-        const payload = (await res.json()) as CryptoChartResponse;
-        if (Array.isArray(payload.candles) && payload.candles.length > 0) {
-          setCandlesMap((prev) => ({ ...prev, [chartKey]: payload.candles }));
-        }
-      } catch {
-        setChartError('Showing latest cached bars');
-      } finally {
-        setChartLoading(false);
-      }
-    },
-    [asset, mode, timeframe, chartKey],
-  );
-
-  useEffect(() => {
-    void loadChart(false);
-    const pollMs = timeframe === '1m' ? 5_000 : 12_000;
-    const id = window.setInterval(() => {
-      void loadChart(false);
-    }, pollMs);
-    return () => window.clearInterval(id);
-  }, [loadChart, timeframe]);
-
-  const activeCandles = candlesMap[chartKey] ?? [];
-  const activePoints = data?.candles[selectedSymbol] ?? [];
-  const chartStock = useMemo(
-    () => cryptoTickerToStockQuote(selectedEntry.ticker, activeCandles, activePoints),
-    [selectedEntry.ticker, activeCandles, activePoints],
-  );
-
+  const tvSymbol = mapAppSymbolToTradingView(selectedSymbol);
   const activeBook = data?.orderBooks[selectedSymbol] ?? null;
+  const activeAlertsCount = alerts.filter((a) => a.symbol === selectedSymbol && a.enabled).length;
+  const isStarred = watchlist.has(selectedSymbol);
+  const t = selectedEntry.ticker;
 
-  const handleManualRefresh = async () => {
+  const handleManualRefresh = () => {
     setRefreshing(true);
-    try {
-      onRefreshDesk?.();
-      await loadChart(true);
-    } finally {
-      window.setTimeout(() => setRefreshing(false), 350);
-    }
+    onRefreshDesk?.();
+    window.setTimeout(() => setRefreshing(false), 350);
   };
 
   return (
@@ -190,14 +140,14 @@ export function CryptoDeskView({
             </span>
           </div>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            Select Spot or Perpetual Futures cards below to inspect multi-timeframe charts, live 10L liquidity depth, funding, and open interest.
+            Select Spot or Perpetual Futures cards below to inspect live 10L liquidity depth, funding, open interest, or launch the TradingView chart.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
-            onClick={() => void handleManualRefresh()}
+            onClick={handleManualRefresh}
             disabled={refreshing}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0A101B] text-slate-700 dark:text-slate-200 hover:border-blue-500/60 transition-colors whitespace-nowrap disabled:opacity-50"
           >
@@ -219,8 +169,8 @@ export function CryptoDeskView({
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
         {instruments.map((inst) => {
           const active = selectedSymbol === inst.symbol;
-          const t = inst.ticker;
-          const up = (t?.changePct ?? 0) >= 0;
+          const cardTicker = inst.ticker;
+          const up = (cardTicker?.changePct ?? 0) >= 0;
           const dom = data?.orderBooks[inst.symbol];
           return (
             <button
@@ -249,7 +199,7 @@ export function CryptoDeskView({
                     {inst.tag}
                   </span>
                 </div>
-                {t && (
+                {cardTicker && (
                   <span
                     className={`inline-flex items-center gap-0.5 text-[11px] font-mono-num font-semibold ${
                       up ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
@@ -260,17 +210,17 @@ export function CryptoDeskView({
                     ) : (
                       <ArrowDownRight className="w-3 h-3" aria-hidden="true" />
                     )}
-                    {formatSignedPct(t.changePct)}
+                    {formatSignedPct(cardTicker.changePct)}
                   </span>
                 )}
               </div>
 
               <div className="mt-1.5 flex items-baseline justify-between gap-2 font-mono-num">
                 <span className="text-lg font-bold text-slate-900 dark:text-white">
-                  {t ? fmtCryptoUsd(t.price) : 'Loading...'}
+                  {cardTicker ? fmtCryptoUsd(cardTicker.price) : 'Loading...'}
                 </span>
                 <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                  24h Vol {fmtCompactUsd(t?.volume24hUsd)}
+                  24h Vol {fmtCompactUsd(cardTicker?.volume24hUsd)}
                 </span>
               </div>
 
@@ -278,25 +228,28 @@ export function CryptoDeskView({
                 <span>
                   {dom
                     ? `DOM ${dom.buyPressurePct.toFixed(0)}% Bid`
-                    : `Sprd ${t ? t.spreadBps.toFixed(2) : '—'} bps`}
+                    : `Sprd ${cardTicker ? cardTicker.spreadBps.toFixed(2) : '—'} bps`}
                 </span>
-                {t?.mode === 'FUT' ? (
+                {cardTicker?.mode === 'FUT' ? (
                   <span>
                     Fund{' '}
                     <strong className="text-slate-700 dark:text-slate-200">
-                      {t.fundingRatePct !== undefined
-                        ? `${t.fundingRatePct >= 0 ? '+' : ''}${t.fundingRatePct.toFixed(4)}%`
+                      {cardTicker.fundingRatePct !== undefined
+                        ? `${cardTicker.fundingRatePct >= 0 ? '+' : ''}${cardTicker.fundingRatePct.toFixed(4)}%`
                         : '—'}
                     </strong>
-                    {t.basisUsd !== undefined && (
+                    {cardTicker.basisUsd !== undefined && (
                       <>
-                        {' · '}Basis {t.basisUsd >= 0 ? '+' : ''}${t.basisUsd.toFixed(1)}
+                        {' · '}Basis {cardTicker.basisUsd >= 0 ? '+' : ''}${cardTicker.basisUsd.toFixed(1)}
                       </>
                     )}
                   </span>
                 ) : (
                   <span>
-                    24h L/H {t ? `${t.low24h.toLocaleString('en-US', { maximumFractionDigits: 0 })}–${t.high24h.toLocaleString('en-US', { maximumFractionDigits: 0 })}` : '—'}
+                    24h L/H{' '}
+                    {cardTicker
+                      ? `${cardTicker.low24h.toLocaleString('en-US', { maximumFractionDigits: 0 })}–${cardTicker.high24h.toLocaleString('en-US', { maximumFractionDigits: 0 })}`
+                      : '—'}
                   </span>
                 )}
               </div>
@@ -305,88 +258,182 @@ export function CryptoDeskView({
         })}
       </div>
 
-      {/* Main Chart + 10-Layer DOM Workspace */}
-      <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1.4fr)_minmax(340px,0.9fr)] gap-4 items-start">
-        <div className="space-y-4 min-w-0">
-          <LiveChart
-            stock={chartStock}
-            timeframe={timeframe}
-            onTimeframeChange={setTimeframe}
-            overlays={overlays}
-            onToggleOverlay={onToggleOverlay}
-            alertsForStock={alerts.filter((a) => a.symbol === selectedSymbol)}
-            isWatchlisted={watchlist.has(selectedSymbol)}
-            onToggleWatchlist={onToggleWatchlist}
-            onOpenAlertModal={onOpenAlertModal}
-            isDark={isDark}
-            height={430}
-            externalCandles={activeCandles}
-            chartLoading={chartLoading && activeCandles.length === 0}
-            chartError={chartError}
-          />
+      {/* Main Execution Telemetry + Live 10-Layer DOM Workspace (No inline chart) */}
+      <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1.15fr)_minmax(340px,1fr)] gap-4 items-start">
+        <section className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] p-5 flex flex-col gap-5">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                Selected Contract · {mode === 'SPOT' ? 'Spot Market' : 'Perpetual Swap'}
+              </div>
+              <div className="mt-1 flex flex-wrap items-baseline gap-2.5 font-mono-num">
+                <span className="text-lg font-bold text-slate-900 dark:text-white font-sans">
+                  {selectedEntry.title}
+                </span>
+                <span className="text-3xl font-bold text-slate-900 dark:text-white">
+                  {t ? fmtCryptoUsd(t.price) : '—'}
+                </span>
+                {t && (
+                  <span
+                    className={`inline-flex items-center gap-0.5 text-sm font-semibold ${
+                      t.changePct >= 0
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : 'text-rose-600 dark:text-rose-400'
+                    }`}
+                  >
+                    {t.changePct >= 0 ? (
+                      <ArrowUpRight className="w-4 h-4" aria-hidden="true" />
+                    ) : (
+                      <ArrowDownRight className="w-4 h-4" aria-hidden="true" />
+                    )}
+                    {formatSignedPct(t.changePct)}
+                  </span>
+                )}
+              </div>
+            </div>
 
-          {/* Contract & Derivatives Telemetry Strip */}
-          <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] p-3.5 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs font-mono-num">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => onToggleWatchlist(selectedSymbol)}
+                className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border transition-colors ${
+                  isStarred
+                    ? 'border-amber-500/50 bg-amber-500/10 text-amber-600 dark:text-amber-400'
+                    : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0A101B] text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                <Star className="w-3.5 h-3.5" fill={isStarred ? 'currentColor' : 'none'} />
+                {isStarred ? 'Saved' : 'Watchlist'}
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenAlertModal(selectedSymbol, t?.price)}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0A101B] text-slate-700 dark:text-slate-200 hover:border-amber-500/60 transition-colors"
+              >
+                <BellPlus className="w-3.5 h-3.5 text-amber-500" aria-hidden="true" />
+                Set Alert{activeAlertsCount > 0 ? ` (${activeAlertsCount})` : ''}
+              </button>
+              {onOpenChart && (
+                <button
+                  type="button"
+                  onClick={() => onOpenChart(tvSymbol)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md border border-blue-500/40 bg-blue-600/10 text-blue-600 dark:text-blue-400 hover:bg-blue-600/15 transition-colors whitespace-nowrap"
+                >
+                  <CandlestickChart className="w-3.5 h-3.5" aria-hidden="true" />
+                  Open {tvSymbol}
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* 24h Range Progress */}
+          {t && (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-[11px] font-mono-num text-slate-500 dark:text-slate-400">
+                <span>24h Low {fmtCryptoUsd(t.low24h)}</span>
+                <span className="text-slate-600 dark:text-slate-300 font-medium">
+                  24h Range Position
+                </span>
+                <span>24h High {fmtCryptoUsd(t.high24h)}</span>
+              </div>
+              <div className="h-2 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                <div
+                  className={`h-full rounded-full ${t.changePct >= 0 ? 'bg-emerald-500' : 'bg-rose-500'}`}
+                  style={{
+                    width: `${Math.max(
+                      4,
+                      Math.min(
+                        100,
+                        ((t.price - t.low24h) / Math.max(0.01, t.high24h - t.low24h)) * 100,
+                      ),
+                    )}%`,
+                  }}
+                />
+              </div>
+            </div>
+          )}
+
+          {/* Contract & Derivatives Telemetry Grid */}
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 pt-3 border-t border-slate-100 dark:border-slate-800 text-xs font-mono-num">
             <div>
               <div className="text-[10px] font-sans uppercase tracking-wider text-slate-400">
                 Best Bid / Ask
               </div>
               <div className="mt-0.5 font-semibold text-slate-900 dark:text-white">
-                {selectedEntry.ticker
-                  ? `${fmtCryptoUsd(selectedEntry.ticker.bid)} / ${fmtCryptoUsd(selectedEntry.ticker.ask)}`
+                {t ? `${fmtCryptoUsd(t.bid)} / ${fmtCryptoUsd(t.ask)}` : '—'}
+              </div>
+            </div>
+            <div>
+              <div className="text-[10px] font-sans uppercase tracking-wider text-slate-400">
+                Spread (bps)
+              </div>
+              <div className="mt-0.5 font-semibold text-slate-900 dark:text-white">
+                {t ? `${t.spreadBps.toFixed(2)} bps` : '—'}
+              </div>
+            </div>
+            <div>
+              <div className="text-[10px] font-sans uppercase tracking-wider text-slate-400">
+                24h Turnover
+              </div>
+              <div className="mt-0.5 font-semibold text-slate-900 dark:text-white">
+                {fmtCompactUsd(t?.volume24hUsd)}
+              </div>
+            </div>
+            <div>
+              <div className="text-[10px] font-sans uppercase tracking-wider text-slate-400">
+                24h Volume ({asset})
+              </div>
+              <div className="mt-0.5 font-semibold text-slate-900 dark:text-white">
+                {t
+                  ? `${t.volume24h.toLocaleString('en-US', { maximumFractionDigits: 1 })} ${asset}`
                   : '—'}
               </div>
             </div>
             <div>
               <div className="text-[10px] font-sans uppercase tracking-wider text-slate-400">
-                24h Range
+                {mode === 'FUT' ? 'Funding · Next' : 'Execution Mode'}
               </div>
               <div className="mt-0.5 font-semibold text-slate-900 dark:text-white">
-                {selectedEntry.ticker
-                  ? `${fmtCryptoUsd(selectedEntry.ticker.low24h)} – ${fmtCryptoUsd(selectedEntry.ticker.high24h)}`
-                  : '—'}
+                {mode === 'FUT' && t
+                  ? `${t.fundingRatePct !== undefined ? `${t.fundingRatePct >= 0 ? '+' : ''}${t.fundingRatePct.toFixed(4)}%` : '—'} · ${formatFundingCountdown(t.nextFundingTime)}`
+                  : '1× Spot Cash'}
               </div>
             </div>
             <div>
               <div className="text-[10px] font-sans uppercase tracking-wider text-slate-400">
-                {mode === 'FUT' ? 'Funding · Next' : 'Spread (bps)'}
-              </div>
-              <div className="mt-0.5 font-semibold text-slate-900 dark:text-white">
-                {mode === 'FUT' && selectedEntry.ticker
-                  ? `${selectedEntry.ticker.fundingRatePct !== undefined ? `${selectedEntry.ticker.fundingRatePct >= 0 ? '+' : ''}${selectedEntry.ticker.fundingRatePct.toFixed(4)}%` : '—'} · ${formatFundingCountdown(selectedEntry.ticker.nextFundingTime)}`
-                  : selectedEntry.ticker
-                    ? `${selectedEntry.ticker.spreadBps.toFixed(2)} bps`
-                    : '—'}
-              </div>
-            </div>
-            <div>
-              <div className="text-[10px] font-sans uppercase tracking-wider text-slate-400">
-                {mode === 'FUT' ? 'Open Interest · Basis' : '24h Turnover'}
+                {mode === 'FUT' ? 'Open Interest · Basis' : 'TradingView Symbol'}
               </div>
               <div className="mt-0.5 font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
-                {mode === 'FUT' && selectedEntry.ticker ? (
+                {mode === 'FUT' && t ? (
                   <>
-                    <span>{fmtCompactUsd(selectedEntry.ticker.openInterestUsd)}</span>
-                    {selectedEntry.ticker.basisUsd !== undefined && (
+                    <span>{fmtCompactUsd(t.openInterestUsd)}</span>
+                    {t.basisUsd !== undefined && (
                       <span className="text-[11px] text-amber-600 dark:text-amber-400">
-                        ({selectedEntry.ticker.basisUsd >= 0 ? '+' : ''}${selectedEntry.ticker.basisUsd.toFixed(1)})
+                        ({t.basisUsd >= 0 ? '+' : ''}${t.basisUsd.toFixed(1)})
                       </span>
                     )}
                   </>
                 ) : (
-                  fmtCompactUsd(selectedEntry.ticker?.volume24hUsd)
+                  <span className="text-blue-600 dark:text-blue-400">{tvSymbol}</span>
                 )}
               </div>
             </div>
           </div>
-        </div>
+
+          <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+            <span>Charts are consolidated on the dedicated TradingView Charts tab.</span>
+            <span className="font-mono-num">
+              {t?.instId ?? selectedSymbol}
+            </span>
+          </div>
+        </section>
 
         {/* Right: Live 10-Layer DOM Order Book */}
         <div className="space-y-3">
           <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] p-3 flex items-center justify-between text-xs">
             <span className="font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
               <Activity className="w-3.5 h-3.5 text-amber-500" aria-hidden="true" />
-              Live {selectedEntry.ticker?.instId ?? selectedSymbol} Order Book
+              Live {t?.instId ?? selectedSymbol} Order Book
             </span>
             <span className="font-mono-num text-[11px] text-slate-500 dark:text-slate-400">
               {mode === 'SPOT' ? '1× Spot' : 'Perp Swap'}
