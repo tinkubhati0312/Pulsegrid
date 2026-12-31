@@ -1732,13 +1732,19 @@ const ORDER_FLOW_META: Record<OrderFlowInstrumentKey, OrderFlowMeta> = {
   },
 };
 
-const ORDER_FLOW_MAX_BUFFER = 4000;
+const ORDER_FLOW_MAX_BUFFER = 20_000;
+const ORDER_FLOW_RESPONSE_SNAPSHOT_MAX = 18_000;
+const ORDER_FLOW_TARGET_SPAN_MS = 9.5 * 60_000; // Covers 8+ full live 1m candles on first open
+const ORDER_FLOW_MAX_BACKFILL_PAGES = 160;
 const ORDER_FLOW_CACHE_TTL_MS = 1800;
 
 interface OrderFlowBufferState {
   trades: OrderFlowTrade[];
   tradeIds: Set<string>;
   backfilled: boolean;
+  backfilling: boolean;
+  backfillPromise: Promise<void> | null;
+  lastClientAccessAt: number;
   lastResponseAt: number;
   cachedResponse: OrderFlowResponse | null;
 }
@@ -1752,6 +1758,9 @@ function getOrderFlowBuffer(key: OrderFlowInstrumentKey): OrderFlowBufferState {
       trades: [],
       tradeIds: new Set<string>(),
       backfilled: false,
+      backfilling: false,
+      backfillPromise: null,
+      lastClientAccessAt: 0,
       lastResponseAt: 0,
       cachedResponse: null,
     };
@@ -2123,11 +2132,218 @@ function startXauSpotCollector(): void {
   void pollSwissquoteXauSpot().finally(scheduleNext);
 }
 
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function fetchOkxHistoryPage(
+  instId: string,
+  contractSize: number,
+  afterId: string,
+): Promise<{ trades: OrderFlowTrade[]; rateLimited: boolean }> {
+  try {
+    const histRes = await fetch(
+      `https://www.okx.com/api/v5/market/history-trades?instId=${encodeURIComponent(instId)}&type=1&limit=100&after=${encodeURIComponent(afterId)}`,
+      {
+        headers: { Accept: 'application/json', 'User-Agent': 'LiquidityObserver/1.0' },
+        signal: AbortSignal.timeout(4500),
+      },
+    );
+    if (histRes.status === 429) return { trades: [], rateLimited: true };
+    if (!histRes.ok) return { trades: [], rateLimited: false };
+    const histJson = (await histRes.json()) as { code?: string; data?: unknown };
+    if (histJson?.code === '50011') return { trades: [], rateLimited: true };
+    return {
+      trades: parseOkxTrades(histJson?.data, contractSize),
+      rateLimited: false,
+    };
+  } catch {
+    return { trades: [], rateLimited: false };
+  }
+}
+
+function getBufferSpanMs(state: OrderFlowBufferState): number {
+  if (state.trades.length < 2) return 0;
+  return state.trades[state.trades.length - 1].ts - state.trades[0].ts;
+}
+
+function startOkxBackfill(
+  meta: { key: OrderFlowInstrumentKey; instId: string; contractSize: number },
+  state: OrderFlowBufferState,
+): Promise<void> {
+  if (state.backfillPromise) return state.backfillPromise;
+  if (state.trades.length === 0) return Promise.resolve();
+  if (state.backfilled && getBufferSpanMs(state) >= ORDER_FLOW_TARGET_SPAN_MS) {
+    return Promise.resolve();
+  }
+
+  state.backfilling = true;
+  state.backfillPromise = (async () => {
+    try {
+      let pagesFetched = 0;
+      let cursorIdStr = state.trades[0]?.id;
+      let rateLimitHits = 0;
+      const BATCH_SIZE = 3;
+
+      while (
+        cursorIdStr &&
+        pagesFetched < ORDER_FLOW_MAX_BACKFILL_PAGES &&
+        state.trades.length < ORDER_FLOW_MAX_BUFFER &&
+        getBufferSpanMs(state) < ORDER_FLOW_TARGET_SPAN_MS
+      ) {
+        const numericCursor = Number(cursorIdStr);
+        const batchAfterIds: string[] = [];
+        if (Number.isFinite(numericCursor) && numericCursor > 1000) {
+          for (let i = 0; i < BATCH_SIZE; i++) {
+            batchAfterIds.push(String(numericCursor - i * 100));
+          }
+        } else {
+          batchAfterIds.push(cursorIdStr);
+        }
+
+        const results = await Promise.all(
+          batchAfterIds.map((id) => fetchOkxHistoryPage(meta.instId, meta.contractSize, id)),
+        );
+        pagesFetched += batchAfterIds.length;
+
+        let gotAny = false;
+        let sawRateLimit = false;
+        let oldestIdInBatch: string | null = null;
+        let oldestIdNum = Infinity;
+
+        for (const r of results) {
+          if (r.rateLimited) sawRateLimit = true;
+          if (r.trades.length === 0) continue;
+          gotAny = true;
+          mergeTradesIntoBuffer(state, r.trades);
+          const pageOldest = r.trades[r.trades.length - 1];
+          if (pageOldest) {
+            const pNum = Number(pageOldest.id);
+            if (Number.isFinite(pNum) && pNum < oldestIdNum) {
+              oldestIdNum = pNum;
+              oldestIdInBatch = pageOldest.id;
+            } else if (!oldestIdInBatch) {
+              oldestIdInBatch = pageOldest.id;
+            }
+          }
+        }
+
+        if (sawRateLimit) {
+          rateLimitHits += 1;
+          if (rateLimitHits >= 4) break;
+          await sleepMs(900);
+          continue;
+        }
+        rateLimitHits = 0;
+
+        if (!gotAny || !oldestIdInBatch || oldestIdInBatch === cursorIdStr) break;
+        cursorIdStr = oldestIdInBatch;
+        // Keep API cache fresh as older live history fills in
+        state.lastResponseAt = 0;
+        await sleepMs(240);
+      }
+      state.backfilled = true;
+    } finally {
+      state.backfilling = false;
+      state.backfillPromise = null;
+      state.lastResponseAt = 0;
+    }
+  })();
+
+  return state.backfillPromise;
+}
+
+async function pollOkxRecentTrades(meta: {
+  key: OrderFlowInstrumentKey;
+  instId: string;
+  contractSize: number;
+}): Promise<OrderFlowOrderBook | null> {
+  const state = getOrderFlowBuffer(meta.key);
+  const fetchRecent = fetch(
+    `https://www.okx.com/api/v5/market/trades?instId=${encodeURIComponent(meta.instId)}&limit=500`,
+    {
+      headers: { Accept: 'application/json', 'User-Agent': 'LiquidityObserver/1.0' },
+      signal: AbortSignal.timeout(5000),
+    },
+  ).then((r) => (r.ok ? r.json() : null));
+
+  const [recentJson, orderBook] = await Promise.all([
+    fetchRecent,
+    fetchOkxOrderFlowBook(meta.instId, meta.contractSize).catch(() => null),
+  ]);
+
+  const recentTrades = parseOkxTrades(
+    (recentJson as { data?: unknown } | null)?.data,
+    meta.contractSize,
+  );
+  if (recentTrades.length > 0) {
+    mergeTradesIntoBuffer(state, recentTrades);
+  }
+  return orderBook;
+}
+
+const cryptoWarmupState = { started: false };
+
+function startCryptoOrderFlowWarmup(): void {
+  if (cryptoWarmupState.started) return;
+  cryptoWarmupState.started = true;
+
+  const btcMeta = ORDER_FLOW_META['BTC-FUT'];
+  const tickLoop = () => {
+    const state = getOrderFlowBuffer(btcMeta.key);
+    const isActive = Date.now() - state.lastClientAccessAt < 120_000;
+    const delayMs = isActive ? 4_000 : 12_000;
+    setTimeout(() => {
+      void pollOkxRecentTrades(btcMeta)
+        .then(() => {
+          if (!state.backfilled && state.trades.length > 0 && !state.backfillPromise) {
+            void startOkxBackfill(btcMeta, state);
+          }
+        })
+        .catch(() => {})
+        .finally(tickLoop);
+    }, delayMs);
+  };
+
+  void pollOkxRecentTrades(btcMeta)
+    .then(() => {
+      const state = getOrderFlowBuffer(btcMeta.key);
+      if (state.trades.length > 0) void startOkxBackfill(btcMeta, state);
+    })
+    .catch(() => {})
+    .finally(tickLoop);
+}
+
+function sliceTradesForResponse(
+  trades: OrderFlowTrade[],
+  sinceTs: number,
+  snapshotMax: number,
+): { out: OrderFlowTrade[]; isDelta: boolean } {
+  if (Number.isFinite(sinceTs) && sinceTs > 0 && trades.length > 0) {
+    const cutoff = sinceTs - 1_500;
+    const out: OrderFlowTrade[] = [];
+    for (let i = trades.length - 1; i >= 0; i--) {
+      const t = trades[i];
+      if (t.ts < cutoff) break;
+      out.push(t);
+    }
+    out.reverse();
+    return { out, isDelta: true };
+  }
+  return {
+    out: trades.length > snapshotMax ? trades.slice(-snapshotMax) : trades,
+    isDelta: false,
+  };
+}
+
 app.get('/api/market/orderflow', async (req, res) => {
   const rawKey = String(req.query.inst ?? 'BTC-FUT').toUpperCase().trim() as OrderFlowInstrumentKey;
   const meta = ORDER_FLOW_META[rawKey] ?? ORDER_FLOW_META['BTC-FUT'];
   const force = req.query.force === '1';
+  const sinceTsRaw = Number(req.query.sinceTs ?? 0);
+  const sinceTs = Number.isFinite(sinceTsRaw) && sinceTsRaw > 0 ? sinceTsRaw : 0;
   const state = getOrderFlowBuffer(meta.key);
+  state.lastClientAccessAt = Date.now();
 
   // Real XAU/USD FX Spot Order Flow (Swissquote Live BBO + Tick Rule, zero USDT swap)
   if (meta.key === 'XAUUSD') {
@@ -2146,6 +2362,7 @@ app.get('/api/market/orderflow', async (req, res) => {
           ? xauSpotCollector.latestMid
           : latestTrade?.price ?? xauSpotCollector.latestBook?.bestBid ?? 0;
 
+      const sliced = sliceTradesForResponse(state.trades, sinceTs, 6000);
       const payload: OrderFlowResponse = {
         key: meta.key,
         instId: meta.instId,
@@ -2156,12 +2373,14 @@ app.get('/api/market/orderflow', async (req, res) => {
           'Real-time XAU/USD FX Spot LP BBO ticks (Swissquote Live5 · AT · Live7). Aggressor side is classified via live Bid/Ask Tick Rule.',
         fetchedAt: Date.now(),
         lastPrice,
-        trades: state.trades.slice(-2500),
+        trades: sliced.out,
         bufferedTradeCount: state.trades.length,
         orderBook: xauSpotCollector.latestBook,
+        backfilling: false,
+        isDelta: sliced.isDelta,
       };
       state.lastResponseAt = Date.now();
-      state.cachedResponse = payload;
+      state.cachedResponse = { ...payload, trades: state.trades.slice(-6000), isDelta: false };
       res.json(payload);
       return;
     } catch (err) {
@@ -2177,60 +2396,33 @@ app.get('/api/market/orderflow', async (req, res) => {
   }
 
   if (!force && state.cachedResponse && Date.now() - state.lastResponseAt < ORDER_FLOW_CACHE_TTL_MS) {
-    res.json(state.cachedResponse);
+    const sliced = sliceTradesForResponse(state.trades, sinceTs, ORDER_FLOW_RESPONSE_SNAPSHOT_MAX);
+    res.json({
+      ...state.cachedResponse,
+      trades: sliced.out,
+      bufferedTradeCount: state.trades.length,
+      backfilling: state.backfilling,
+      isDelta: sliced.isDelta,
+    });
     return;
   }
 
   try {
-    const fetchRecent = fetch(
-      `https://www.okx.com/api/v5/market/trades?instId=${encodeURIComponent(meta.instId)}&limit=500`,
-      {
-        headers: { Accept: 'application/json', 'User-Agent': 'LiquidityObserver/1.0' },
-        signal: AbortSignal.timeout(5000),
-      },
-    ).then((r) => (r.ok ? r.json() : null));
+    const orderBook = await pollOkxRecentTrades(meta);
 
-    const [recentJson, orderBook] = await Promise.all([
-      fetchRecent,
-      fetchOkxOrderFlowBook(meta.instId, meta.contractSize).catch(() => null),
-    ]);
-
-    const recentTrades = parseOkxTrades(
-      (recentJson as { data?: unknown } | null)?.data,
-      meta.contractSize,
-    );
-    mergeTradesIntoBuffer(state, recentTrades);
-
-    // On first cold fetch, backfill 10 pages (~1000 more trades) for instant multi-bar Footprint history
-    if (!state.backfilled && state.trades.length > 0) {
-      state.backfilled = true;
-      let afterId = state.trades[0]?.id;
-      for (let page = 0; page < 10 && afterId; page++) {
-        try {
-          const histRes = await fetch(
-            `https://www.okx.com/api/v5/market/history-trades?instId=${encodeURIComponent(meta.instId)}&limit=100&after=${encodeURIComponent(afterId)}`,
-            {
-              headers: { Accept: 'application/json', 'User-Agent': 'LiquidityObserver/1.0' },
-              signal: AbortSignal.timeout(4000),
-            },
-          );
-          if (!histRes.ok) break;
-          const histJson = (await histRes.json()) as { data?: unknown };
-          const pageTrades = parseOkxTrades(histJson?.data, meta.contractSize);
-          if (pageTrades.length === 0) break;
-          mergeTradesIntoBuffer(state, pageTrades);
-          const oldest = pageTrades[pageTrades.length - 1];
-          if (!oldest || oldest.id === afterId) break;
-          afterId = oldest.id;
-        } catch {
-          break;
-        }
+    // Kick off contiguous multi-bar backfill (up to ~9.5 min) in background without stalling UI.
+    // On the very first cold request, wait up to 1.6s so initial open already shows multiple live bars.
+    if (!state.backfilled && state.trades.length > 0 && !state.backfillPromise) {
+      const bfPromise = startOkxBackfill(meta, state);
+      if (state.trades.length < 1800) {
+        await Promise.race([bfPromise, sleepMs(1600)]);
       }
     }
 
     const latestTrade = state.trades[state.trades.length - 1];
     const lastPrice = latestTrade?.price ?? orderBook?.bestBid ?? 0;
 
+    const sliced = sliceTradesForResponse(state.trades, sinceTs, ORDER_FLOW_RESPONSE_SNAPSHOT_MAX);
     const payload: OrderFlowResponse = {
       key: meta.key,
       instId: meta.instId,
@@ -2239,17 +2431,30 @@ app.get('/api/market/orderflow', async (req, res) => {
       source: 'okx_live_trades',
       fetchedAt: Date.now(),
       lastPrice,
-      trades: state.trades.slice(-4000),
+      trades: sliced.out,
       bufferedTradeCount: state.trades.length,
       orderBook,
+      backfilling: state.backfilling,
+      isDelta: sliced.isDelta,
     };
 
     state.lastResponseAt = Date.now();
-    state.cachedResponse = payload;
+    state.cachedResponse = {
+      ...payload,
+      trades: state.trades.slice(-ORDER_FLOW_RESPONSE_SNAPSHOT_MAX),
+      isDelta: false,
+    };
     res.json(payload);
   } catch (err) {
     if (state.cachedResponse) {
-      res.json(state.cachedResponse);
+      const sliced = sliceTradesForResponse(state.trades, sinceTs, ORDER_FLOW_RESPONSE_SNAPSHOT_MAX);
+      res.json({
+        ...state.cachedResponse,
+        trades: sliced.out,
+        bufferedTradeCount: state.trades.length,
+        backfilling: state.backfilling,
+        isDelta: sliced.isDelta,
+      });
       return;
     }
     res.status(502).json({
@@ -2862,6 +3067,7 @@ async function startServer() {
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`Liquidity Observer server running on http://localhost:${PORT}`);
     startXauSpotCollector();
+    startCryptoOrderFlowWarmup();
   });
 }
 

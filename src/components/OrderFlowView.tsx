@@ -29,6 +29,10 @@ import {
   saveLockedEntryStore,
   type LockedEntryStore,
 } from '../utils/lockedFootprintEntry';
+import {
+  mergeOrderFlowTrades,
+  shouldFetchFullSnapshot,
+} from '../utils/orderFlowMerge';
 
 interface AssetItem {
   key: OrderFlowInstrumentKey;
@@ -108,6 +112,15 @@ export function OrderFlowView({ isDark, onOpenChart }: OrderFlowViewProps) {
   const [error, setError] = useState<string | null>(null);
   const [lockedStore, setLockedStore] = useState<LockedEntryStore>(() => loadLockedEntryStore());
   const inflightRef = useRef(false);
+  const activeKeyRef = useRef<OrderFlowInstrumentKey>(selectedKey);
+  const tradesRef = useRef<{
+    key: OrderFlowInstrumentKey;
+    newestTs: number;
+    count: number;
+    wasBackfilling: boolean;
+  }>({ key: selectedKey, newestTs: 0, count: 0, wasBackfilling: false });
+
+  activeKeyRef.current = selectedKey;
 
   const assetMeta = FLOW_ASSETS.find((a) => a.key === selectedKey) ?? FLOW_ASSETS[0];
   const tickOptions = useMemo(() => getTickStepOptions(selectedKey), [selectedKey]);
@@ -115,21 +128,93 @@ export function OrderFlowView({ isDark, onOpenChart }: OrderFlowViewProps) {
   const fetchOrderFlow = useCallback(
     async (force = false, showSpinner = false) => {
       if (inflightRef.current && !force) return;
+      const reqKey = selectedKey;
       inflightRef.current = true;
       if (showSpinner) setLoading(true);
       setError(null);
       try {
-        const res = await fetch(
-          `/api/market/orderflow?inst=${encodeURIComponent(selectedKey)}${force ? '&force=1' : ''}`,
-        );
+        const metaRef = tradesRef.current;
+        const canDelta =
+          !force &&
+          metaRef.key === reqKey &&
+          metaRef.count > 0 &&
+          metaRef.newestTs > 0;
+        const url = `/api/market/orderflow?inst=${encodeURIComponent(reqKey)}${force ? '&force=1' : ''}${canDelta ? `&sinceTs=${metaRef.newestTs}` : ''}`;
+        const res = await fetch(url);
         if (!res.ok) throw new Error(`Order flow feed returned HTTP ${res.status}`);
         const json = (await res.json()) as OrderFlowResponse;
-        setData(json);
+        if (activeKeyRef.current !== reqKey) return;
+
+        let needsFullBackfillRefresh = false;
+        setData((prev) => {
+          const baseTrades =
+            prev && prev.key === reqKey && json.isDelta ? prev.trades : [];
+          const merged = mergeOrderFlowTrades(
+            baseTrades,
+            json.trades ?? [],
+            20_000,
+          );
+          const wasBackfilling =
+            tradesRef.current.key === reqKey ? tradesRef.current.wasBackfilling : false;
+          const isBackfilling = Boolean(json.backfilling);
+
+          tradesRef.current = {
+            key: reqKey,
+            newestTs: merged.newestTs,
+            count: merged.trades.length,
+            wasBackfilling: isBackfilling,
+          };
+
+          if (
+            json.isDelta &&
+            shouldFetchFullSnapshot({
+              clientTradeCount: merged.trades.length,
+              serverBufferedCount: json.bufferedTradeCount ?? 0,
+              wasBackfilling,
+              isBackfilling,
+              lastNewestTs: merged.newestTs,
+            })
+          ) {
+            needsFullBackfillRefresh = true;
+          }
+
+          return {
+            ...json,
+            trades: merged.trades,
+            isDelta: false,
+          };
+        });
+
+        // If the server just finished backfilling older live trades, pull the full 8-bar snapshot immediately
+        if (needsFullBackfillRefresh && activeKeyRef.current === reqKey) {
+          const fullRes = await fetch(
+            `/api/market/orderflow?inst=${encodeURIComponent(reqKey)}`,
+          );
+          if (fullRes.ok && activeKeyRef.current === reqKey) {
+            const fullJson = (await fullRes.json()) as OrderFlowResponse;
+            setData((prev) => {
+              const merged = mergeOrderFlowTrades(
+                prev && prev.key === reqKey ? prev.trades : [],
+                fullJson.trades ?? [],
+                20_000,
+              );
+              tradesRef.current = {
+                key: reqKey,
+                newestTs: merged.newestTs,
+                count: merged.trades.length,
+                wasBackfilling: Boolean(fullJson.backfilling),
+              };
+              return { ...fullJson, trades: merged.trades, isDelta: false };
+            });
+          }
+        }
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Unable to fetch live order flow');
+        if (activeKeyRef.current === reqKey) {
+          setError(err instanceof Error ? err.message : 'Unable to fetch live order flow');
+        }
       } finally {
         inflightRef.current = false;
-        setLoading(false);
+        if (activeKeyRef.current === reqKey) setLoading(false);
       }
     },
     [selectedKey],
@@ -138,6 +223,8 @@ export function OrderFlowView({ isDark, onOpenChart }: OrderFlowViewProps) {
   // Reset tick step and snappy FX Spot bar cadence when switching instrument
   const handleSelectAsset = (nextKey: OrderFlowInstrumentKey) => {
     setSelectedKey(nextKey);
+    activeKeyRef.current = nextKey;
+    tradesRef.current = { key: nextKey, newestTs: 0, count: 0, wasBackfilling: false };
     const defaultStep = getDefaultTickStep(
       nextKey,
       nextKey.startsWith('BTC') ? 51000 : nextKey.startsWith('ETH') ? 2600 : 3560,
@@ -302,6 +389,11 @@ export function OrderFlowView({ isDark, onOpenChart }: OrderFlowViewProps) {
               {data?.source === 'swissquote_fx_spot'
                 ? 'Live XAU/USD FX Spot LP BBO ticks (Swissquote) · Bid × Ask Tick-Rule Footprint, Cumulative Delta (CVD) & Multi-LP Ladder'
                 : 'Real executed exchange trades · Bid × Ask Footprint clusters, Cumulative Delta (CVD), diagonal imbalances, DOM walls & whale tape'}
+              {data?.backfilling && report.bars.filter((b) => !b.isContextCandle).length < maxBars && (
+                <span className="ml-2 text-blue-600 dark:text-blue-400 font-medium">
+                  · Syncing live history for {maxBars} bars…
+                </span>
+              )}
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0">

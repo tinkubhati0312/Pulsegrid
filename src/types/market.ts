@@ -895,4 +895,6 @@ export interface OrderFlowResponse {
   trades: OrderFlowTrade[];
   bufferedTradeCount: number;
   orderBook: OrderFlowOrderBook | null;
+  backfilling?: boolean;
+  isDelta?: boolean;
 }
