@@ -10,8 +10,11 @@ interface SmcStructureChartProps {
 
 interface LayerState {
   orderBlocks: boolean;
+  advancedBlocks: boolean;
   fvgs: boolean;
+  bprIfvg: boolean;
   structure: boolean;
+  hierarchy: boolean;
   liquidity: boolean;
   range: boolean;
 }
@@ -44,8 +47,11 @@ function formatAxisPrice(val: number, ref: number): string {
 export function SmcStructureChart({ candles, report, isDark }: SmcStructureChartProps) {
   const [layers, setLayers] = useState<LayerState>({
     orderBlocks: true,
+    advancedBlocks: true,
     fvgs: true,
+    bprIfvg: true,
     structure: true,
+    hierarchy: true,
     liquidity: true,
     range: true,
   });
@@ -163,7 +169,11 @@ export function SmcStructureChart({ candles, report, isDark }: SmcStructureChart
           : 'Equilibrium';
     const inOb = report.orderBlocks.find((o) => !o.mitigated && p >= o.low && p <= o.high);
     const inFvg = report.fvgs.find((g) => g.status !== 'FILLED' && p >= g.low && p <= g.high);
-    return { zoneLabel, inOb, inFvg };
+    const inBreaker = report.breakerBlocks.find((b) => p >= b.low && p <= b.high);
+    const inMitigation = report.mitigationBlocks.find((m) => p >= m.low && p <= m.high);
+    const inBpr = report.bprs.find((b) => p >= b.low && p <= b.high);
+    const inIfvg = report.inverseFvgs.find((g) => p >= g.low && p <= g.high);
+    return { zoneLabel, inOb, inFvg, inBreaker, inMitigation, inBpr, inIfvg };
   }, [hoveredCandle, report]);
 
   const activeObs = useMemo(
@@ -175,6 +185,22 @@ export function SmcStructureChart({ candles, report, isDark }: SmcStructureChart
     [report.orderBlocks, view.yMin, view.yMax],
   );
 
+  const activeBreakers = useMemo(
+    () =>
+      report.breakerBlocks
+        .filter((b) => b.high >= view.yMin && b.low <= view.yMax)
+        .slice(-4),
+    [report.breakerBlocks, view.yMin, view.yMax],
+  );
+
+  const activeMitigations = useMemo(
+    () =>
+      report.mitigationBlocks
+        .filter((m) => m.high >= view.yMin && m.low <= view.yMax)
+        .slice(-4),
+    [report.mitigationBlocks, view.yMin, view.yMax],
+  );
+
   const activeFvgs = useMemo(
     () =>
       report.fvgs
@@ -182,6 +208,22 @@ export function SmcStructureChart({ candles, report, isDark }: SmcStructureChart
         .filter((g) => g.high >= view.yMin && g.low <= view.yMax)
         .slice(-6),
     [report.fvgs, view.yMin, view.yMax],
+  );
+
+  const activeBprs = useMemo(
+    () =>
+      report.bprs
+        .filter((b) => b.high >= view.yMin && b.low <= view.yMax)
+        .slice(0, 4),
+    [report.bprs, view.yMin, view.yMax],
+  );
+
+  const activeIfvgs = useMemo(
+    () =>
+      report.inverseFvgs
+        .filter((g) => g.high >= view.yMin && g.low <= view.yMax)
+        .slice(-4),
+    [report.inverseFvgs, view.yMin, view.yMax],
   );
 
   const visibleBreaks = useMemo(
@@ -208,7 +250,7 @@ export function SmcStructureChart({ candles, report, isDark }: SmcStructureChart
   const visibleSwings = useMemo(
     () =>
       report.swings.filter(
-        (s) => s.label && s.index >= view.startIdx && s.price >= view.yMin && s.price <= view.yMax,
+        (s) => (s.label || s.tier) && s.index >= view.startIdx && s.price >= view.yMin && s.price <= view.yMax,
       ),
     [report.swings, view.startIdx, view.yMin, view.yMax],
   );
@@ -237,8 +279,11 @@ export function SmcStructureChart({ candles, report, isDark }: SmcStructureChart
 
   const layerButtons: Array<{ key: keyof LayerState; label: string; dotClass: string }> = [
     { key: 'orderBlocks', label: 'Order Blocks', dotClass: 'bg-emerald-500' },
+    { key: 'advancedBlocks', label: 'Breaker / Mitig.', dotClass: 'bg-purple-500' },
     { key: 'fvgs', label: 'FVG', dotClass: 'bg-sky-500' },
+    { key: 'bprIfvg', label: 'BPR / IFVG', dotClass: 'bg-teal-500' },
     { key: 'structure', label: 'BOS / CHoCH', dotClass: 'bg-violet-500' },
+    { key: 'hierarchy', label: 'STL / ITL / LTL', dotClass: 'bg-amber-400' },
     { key: 'liquidity', label: 'Liquidity & Sweeps', dotClass: 'bg-amber-500' },
     { key: 'range', label: 'Premium / Discount', dotClass: 'bg-slate-400' },
   ];
@@ -306,6 +351,18 @@ export function SmcStructureChart({ candles, report, isDark }: SmcStructureChart
             {hoveredContext && (
               <span className="text-amber-600 dark:text-amber-400">
                 · {hoveredContext.zoneLabel}
+                {hoveredContext.inBpr
+                  ? ` · Inside ${hoveredContext.inBpr.bias === 'BULLISH' ? 'Bull' : 'Bear'} BPR`
+                  : ''}
+                {hoveredContext.inBreaker
+                  ? ` · Inside ${hoveredContext.inBreaker.kind === 'BULLISH_BREAKER' ? 'Bull BB' : 'Bear BB'}`
+                  : ''}
+                {hoveredContext.inMitigation
+                  ? ` · Inside ${hoveredContext.inMitigation.kind === 'BULLISH_MITIGATION' ? 'Bull MB' : 'Bear MB'}`
+                  : ''}
+                {hoveredContext.inIfvg
+                  ? ` · Inside ${hoveredContext.inIfvg.kind === 'BULLISH_IFVG' ? 'Bull IFVG' : 'Bear IFVG'}`
+                  : ''}
                 {hoveredContext.inOb
                   ? ` · Inside ${hoveredContext.inOb.kind === 'BULLISH_OB' ? 'Bull OB' : 'Bear OB'}`
                   : ''}
@@ -328,18 +385,22 @@ export function SmcStructureChart({ candles, report, isDark }: SmcStructureChart
             </span>
           </div>
         )}
-        <div className="flex items-center gap-3 text-[10px] font-sans text-slate-500 dark:text-slate-400">
+        <div className="flex flex-wrap items-center gap-2.5 text-[10px] font-sans text-slate-500 dark:text-slate-400">
           <span className="inline-flex items-center gap-1">
             <span className="w-2.5 h-2 rounded-[1px] bg-emerald-500/25 border border-emerald-500/60" aria-hidden="true" />
-            Bull OB
+            OB
           </span>
           <span className="inline-flex items-center gap-1">
-            <span className="w-2.5 h-2 rounded-[1px] bg-rose-500/25 border border-rose-500/60" aria-hidden="true" />
-            Bear OB
+            <span className="w-2.5 h-2 rounded-[1px] bg-purple-500/25 border border-purple-500/70" aria-hidden="true" />
+            Breaker/MB
           </span>
           <span className="inline-flex items-center gap-1">
             <span className="w-2.5 h-2 rounded-[1px] bg-sky-500/20 border border-dashed border-sky-500/70" aria-hidden="true" />
             FVG
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span className="w-2.5 h-2 rounded-[1px] bg-teal-500/25 border border-teal-500/80" aria-hidden="true" />
+            BPR/IFVG
           </span>
         </div>
       </div>
@@ -559,6 +620,208 @@ export function SmcStructureChart({ candles, report, isDark }: SmcStructureChart
               );
             })}
 
+          {/* Breaker Blocks & Mitigation Blocks */}
+          {layers.advancedBlocks &&
+            activeBreakers.map((bb) => {
+              const xStart = Math.max(padLeft, xForGlobal(bb.flipIndex));
+              const rectW = Math.max(22, width - padRight - xStart);
+              const yTop = clampY(yForPrice(bb.high));
+              const yBot = clampY(yForPrice(bb.low));
+              const h = Math.max(5, yBot - yTop);
+              const isBull = bb.kind === 'BULLISH_BREAKER';
+              const stroke = isBull ? (isDark ? '#C084FC' : '#7E22CE') : isDark ? '#F472B6' : '#BE185D';
+              const fill = isBull
+                ? isDark
+                  ? 'rgba(192,132,252,0.16)'
+                  : 'rgba(126,34,206,0.11)'
+                : isDark
+                  ? 'rgba(244,114,182,0.16)'
+                  : 'rgba(190,24,93,0.11)';
+              const labelText = `${isBull ? 'Bull Breaker' : 'Bear Breaker'}${bb.status === 'TESTED' ? ' ✓' : ''}`;
+              const labelY = yTop + (h > 14 ? 11 : -3);
+              return (
+                <g key={bb.id}>
+                  <rect
+                    x={xStart}
+                    y={yTop}
+                    width={rectW}
+                    height={h}
+                    fill={fill}
+                    stroke={stroke}
+                    strokeWidth={1.1}
+                    strokeDasharray="6 2"
+                  />
+                  <rect
+                    x={xStart + 3}
+                    y={labelY - 8.5}
+                    width={Math.max(56, labelText.length * 5.6 + 6)}
+                    height={11}
+                    rx={2}
+                    fill={isDark ? 'rgba(15,23,37,0.88)' : 'rgba(255,255,255,0.9)'}
+                  />
+                  <text
+                    x={xStart + 6}
+                    y={labelY}
+                    fill={stroke}
+                    fontSize="8.3"
+                    fontWeight="700"
+                    fontFamily="IBM Plex Mono, monospace"
+                  >
+                    {labelText}
+                  </text>
+                </g>
+              );
+            })}
+
+          {layers.advancedBlocks &&
+            activeMitigations.map((mb) => {
+              const xStart = Math.max(padLeft, xForGlobal(mb.flipIndex));
+              const rectW = Math.max(22, width - padRight - xStart);
+              const yTop = clampY(yForPrice(mb.high));
+              const yBot = clampY(yForPrice(mb.low));
+              const h = Math.max(5, yBot - yTop);
+              const isBull = mb.kind === 'BULLISH_MITIGATION';
+              const stroke = isBull ? (isDark ? '#818CF8' : '#4338CA') : isDark ? '#A5B4FC' : '#3730A3';
+              const fill = isDark ? 'rgba(129,140,248,0.14)' : 'rgba(67,56,202,0.10)';
+              const labelText = isBull ? 'Bull Mitig.' : 'Bear Mitig.';
+              const labelY = yTop + (h > 14 ? 11 : -3);
+              return (
+                <g key={mb.id}>
+                  <rect
+                    x={xStart}
+                    y={yTop}
+                    width={rectW}
+                    height={h}
+                    fill={fill}
+                    stroke={stroke}
+                    strokeWidth={0.95}
+                    strokeDasharray="3 2"
+                  />
+                  <rect
+                    x={xStart + 3}
+                    y={labelY - 8.5}
+                    width={Math.max(54, labelText.length * 5.6 + 6)}
+                    height={11}
+                    rx={2}
+                    fill={isDark ? 'rgba(15,23,37,0.88)' : 'rgba(255,255,255,0.9)'}
+                  />
+                  <text
+                    x={xStart + 6}
+                    y={labelY}
+                    fill={stroke}
+                    fontSize="8.2"
+                    fontWeight="600"
+                    fontFamily="IBM Plex Mono, monospace"
+                  >
+                    {labelText}
+                  </text>
+                </g>
+              );
+            })}
+
+          {/* Balanced Price Ranges (BPR) & Inverse FVGs (IFVG) */}
+          {layers.bprIfvg &&
+            activeBprs.map((bpr) => {
+              const xStart = Math.max(padLeft, xForGlobal(bpr.index));
+              const rectW = Math.max(24, width - padRight - xStart);
+              const yTop = clampY(yForPrice(bpr.high));
+              const yBot = clampY(yForPrice(bpr.low));
+              const h = Math.max(5, yBot - yTop);
+              const stroke = bpr.bias === 'BULLISH' ? (isDark ? '#2DD4BF' : '#0F766E') : isDark ? '#F59E0B' : '#B45309';
+              const fill = bpr.bias === 'BULLISH'
+                ? isDark
+                  ? 'rgba(45,212,191,0.18)'
+                  : 'rgba(15,118,110,0.12)'
+                : isDark
+                  ? 'rgba(245,158,11,0.18)'
+                  : 'rgba(180,83,9,0.12)';
+              const labelText = `BPR (${bpr.bias === 'BULLISH' ? 'Bull' : 'Bear'})`;
+              const labelY = yTop + (h > 13 ? 10 : -3);
+              return (
+                <g key={bpr.id}>
+                  <rect
+                    x={xStart}
+                    y={yTop}
+                    width={rectW}
+                    height={h}
+                    fill={fill}
+                    stroke={stroke}
+                    strokeWidth={1.15}
+                  />
+                  <rect
+                    x={width - padRight - 72}
+                    y={labelY - 8.5}
+                    width={68}
+                    height={11}
+                    rx={2}
+                    fill={isDark ? 'rgba(15,23,37,0.9)' : 'rgba(255,255,255,0.92)'}
+                  />
+                  <text
+                    x={width - padRight - 6}
+                    y={labelY}
+                    textAnchor="end"
+                    fill={stroke}
+                    fontSize="8.2"
+                    fontWeight="700"
+                    fontFamily="IBM Plex Mono, monospace"
+                  >
+                    {labelText}
+                  </text>
+                </g>
+              );
+            })}
+
+          {layers.bprIfvg &&
+            activeIfvgs.map((gap) => {
+              const xStart = Math.max(padLeft, xForGlobal(gap.flipIndex));
+              const rectW = Math.max(20, width - padRight - xStart);
+              const yTop = clampY(yForPrice(gap.high));
+              const yBot = clampY(yForPrice(gap.low));
+              const h = Math.max(4, yBot - yTop);
+              const isBull = gap.kind === 'BULLISH_IFVG';
+              const stroke = isBull ? (isDark ? '#22D3EE' : '#0891B2') : isDark ? '#FB7185' : '#E11D48';
+              const fill = isBull
+                ? isDark
+                  ? 'rgba(34,211,238,0.12)'
+                  : 'rgba(8,145,178,0.10)'
+                : isDark
+                  ? 'rgba(251,113,133,0.12)'
+                  : 'rgba(225,29,72,0.10)';
+              return (
+                <g key={gap.id}>
+                  <rect
+                    x={xStart}
+                    y={yTop}
+                    width={rectW}
+                    height={h}
+                    fill={fill}
+                    stroke={stroke}
+                    strokeWidth={0.9}
+                    strokeDasharray="2 2"
+                  />
+                  <rect
+                    x={width - padRight - 64}
+                    y={yTop + (h > 13 ? 10 : -2.5) - 8.5}
+                    width={60}
+                    height={11}
+                    rx={2}
+                    fill={isDark ? 'rgba(15,23,37,0.88)' : 'rgba(255,255,255,0.9)'}
+                  />
+                  <text
+                    x={width - padRight - 6}
+                    y={yTop + (h > 13 ? 10 : -2.5)}
+                    textAnchor="end"
+                    fill={stroke}
+                    fontSize="8"
+                    fontWeight="700"
+                    fontFamily="IBM Plex Mono, monospace"
+                  >
+                    {isBull ? 'Bull IFVG' : 'Bear IFVG'}
+                  </text>
+                </g>
+              );
+            })}
+
           {/* Liquidity Pools (BSL / SSL) */}
           {layers.liquidity &&
             visiblePools.map((pool) => {
@@ -619,26 +882,68 @@ export function SmcStructureChart({ candles, report, isDark }: SmcStructureChart
             );
           })}
 
-          {/* Swing Pivot Labels (HH/HL/LH/LL) */}
-          {layers.structure &&
+          {/* Swing Pivot Labels (HH/HL/LH/LL) + Market Structure Hierarchy (STL/STH, ITL/ITH, LTL/LTH) */}
+          {(layers.structure || layers.hierarchy) &&
             visibleSwings.map((s) => {
               const x = xForGlobal(s.index);
-              const y = yForPrice(s.price) + (s.type === 'HIGH' ? -8 : 13);
+              const isHigh = s.type === 'HIGH';
               const color =
                 s.label === 'HH' || s.label === 'HL' ? bullColor : bearColor;
+              const tier = s.tier ?? (isHigh ? 'STH' : 'STL');
+              const isLongTerm = tier === 'LTH' || tier === 'LTL';
+              const isIntermediate = tier === 'ITH' || tier === 'ITL';
+              const baseY = yForPrice(s.price);
+              const textLabel =
+                layers.hierarchy && layers.structure
+                  ? s.label
+                    ? `${tier}·${s.label}`
+                    : tier
+                  : layers.hierarchy
+                    ? tier
+                    : s.label ?? '';
+              if (!textLabel) return null;
+
+              const labelY = Math.max(
+                padTop + 11,
+                Math.min(padTop + plotH - 4, baseY + (isHigh ? (isLongTerm ? -13 : -9) : isLongTerm ? 17 : 13)),
+              );
+              const boxW = Math.max(24, textLabel.length * 5.3 + 8);
+              const tierColor = isLongTerm
+                ? isDark
+                  ? '#FBBF24'
+                  : '#D97706'
+                : isIntermediate
+                  ? isDark
+                    ? '#38BDF8'
+                    : '#0284C7'
+                  : color;
+
               return (
-                <text
-                  key={`${s.type}-${s.index}`}
-                  x={x}
-                  y={Math.max(padTop + 10, Math.min(padTop + plotH - 2, y))}
-                  textAnchor="middle"
-                  fill={color}
-                  fontSize="8.5"
-                  fontWeight="700"
-                  fontFamily="IBM Plex Mono, monospace"
-                >
-                  {s.label}
-                </text>
+                <g key={`${s.type}-${s.index}`}>
+                  {(isLongTerm || isIntermediate) && layers.hierarchy && (
+                    <rect
+                      x={x - boxW / 2}
+                      y={labelY - 8.5}
+                      width={boxW}
+                      height={11.5}
+                      rx={2}
+                      fill={isDark ? 'rgba(15,23,37,0.92)' : 'rgba(255,255,255,0.95)'}
+                      stroke={tierColor}
+                      strokeWidth={isLongTerm ? 1.2 : 0.8}
+                    />
+                  )}
+                  <text
+                    x={x}
+                    y={labelY}
+                    textAnchor="middle"
+                    fill={layers.hierarchy ? tierColor : color}
+                    fontSize={isLongTerm ? '8.5' : isIntermediate ? '8.2' : '7.8'}
+                    fontWeight={isLongTerm || isIntermediate ? '800' : '700'}
+                    fontFamily="IBM Plex Mono, monospace"
+                  >
+                    {textLabel}
+                  </text>
+                </g>
               );
             })}
 

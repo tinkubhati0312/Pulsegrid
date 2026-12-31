@@ -46,9 +46,9 @@ export function LoginGateCard({
   return (
     <section
       aria-label={`${copy.title}`}
-      className="py-12 px-4 flex items-center justify-center"
+      className="py-5 sm:py-12 px-3 sm:px-4 flex items-center justify-center"
     >
-      <div className="w-full max-w-md rounded-xl border border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-[#0F1725] p-6 sm:p-7 shadow-sm">
+      <div className="w-full max-w-md rounded-xl border border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-[#0F1725] p-5 sm:p-7 shadow-sm">
         <div className="flex items-center gap-3 mb-4">
           <div className="w-10 h-10 rounded-lg bg-blue-50 dark:bg-blue-950/60 border border-blue-200/80 dark:border-blue-800/70 flex items-center justify-center text-blue-600 dark:text-blue-400 shrink-0">
             <Lock className="w-5 h-5" aria-hidden="true" />
@@ -96,7 +96,7 @@ export function LoginGateCard({
             type="button"
             onClick={onSignIn}
             disabled={signingIn}
-            className="w-full inline-flex items-center justify-center gap-2.5 px-4 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-sm font-semibold transition-colors cursor-pointer"
+            className="w-full min-h-[44px] inline-flex items-center justify-center gap-2.5 px-4 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-sm font-semibold transition-colors cursor-pointer"
           >
             <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
               <path
@@ -122,7 +122,7 @@ export function LoginGateCard({
           <button
             type="button"
             onClick={onBackToScreener}
-            className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800/70 transition-colors cursor-pointer"
+            className="w-full min-h-[44px] inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800/70 transition-colors cursor-pointer"
           >
             <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
             <span>Back to Screener (no login required)</span>

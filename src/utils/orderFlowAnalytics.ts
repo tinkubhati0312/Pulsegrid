@@ -78,6 +78,7 @@ export interface OrderFlowSummary {
   vah: number;
   val: number;
   whaleThreshold: number;
+  isUniformTickStream: boolean;
   buyImbalanceTotal: number;
   sellImbalanceTotal: number;
   regime: OrderFlowRegime;
@@ -112,8 +113,8 @@ export interface OrderFlowReport {
 export function getTickStepOptions(key: OrderFlowInstrumentKey): number[] {
   if (key === 'BTC-FUT' || key === 'BTC-SPOT') return [1, 5, 10, 25, 50];
   if (key === 'ETH-FUT' || key === 'ETH-SPOT') return [0.5, 1, 2, 5];
-  // XAUUSD
-  return [0.1, 0.2, 0.5, 1, 2];
+  // XAUUSD FX Spot
+  return [0.1, 0.25, 0.5, 1, 2];
 }
 
 export function getDefaultTickStep(key: OrderFlowInstrumentKey, price: number): number {
@@ -123,12 +124,13 @@ export function getDefaultTickStep(key: OrderFlowInstrumentKey, price: number): 
   if (key === 'ETH-FUT' || key === 'ETH-SPOT') {
     return price >= 1500 ? 1 : 0.5;
   }
-  return 0.5;
+  return 0.25;
 }
 
 export function getTickDecimals(tickSize: number): number {
-  if (tickSize >= 1) return 0;
-  if (tickSize >= 0.1) return 1;
+  if (!Number.isFinite(tickSize) || tickSize <= 0) return 2;
+  if (Math.abs(tickSize - Math.round(tickSize)) < 1e-6) return 0;
+  if (Math.abs(tickSize * 10 - Math.round(tickSize * 10)) < 1e-6) return 1;
   return 2;
 }
 
@@ -143,7 +145,7 @@ export function formatFlowPrice(price: number, tickSize = 0.1): string {
 
 export function formatExactFlowPrice(price: number): string {
   if (!Number.isFinite(price)) return '—';
-  const d = Math.abs(price) >= 1000 ? 1 : 2;
+  const d = Math.abs(price) >= 10000 ? 1 : 2;
   return price.toLocaleString('en-US', {
     minimumFractionDigits: d,
     maximumFractionDigits: d,
@@ -151,10 +153,11 @@ export function formatExactFlowPrice(price: number): string {
 }
 
 export function formatFlowVolume(vol: number): string {
-  if (!Number.isFinite(vol)) return '0';
+  if (!Number.isFinite(vol) || Math.abs(vol) < 0.0005) return '0';
   const abs = Math.abs(vol);
   if (abs >= 1_000_000) return `${(vol / 1_000_000).toFixed(2)}M`;
   if (abs >= 10_000) return `${(vol / 1_000).toFixed(1)}K`;
+  if (Math.abs(vol - Math.round(vol)) < 1e-6) return String(Math.round(vol));
   if (abs >= 100) return vol.toFixed(0);
   if (abs >= 10) return vol.toFixed(1);
   if (abs >= 1) return vol.toFixed(2);
@@ -303,6 +306,7 @@ export function buildOrderFlowReport(
         vah: 0,
         val: 0,
         whaleThreshold: 0,
+        isUniformTickStream: false,
         buyImbalanceTotal: 0,
         sellImbalanceTotal: 0,
         regime: 'BALANCED',
@@ -314,6 +318,9 @@ export function buildOrderFlowReport(
   }
 
   const sorted = [...trades].sort((a, b) => a.ts - b.ts);
+  const firstSz = sorted[0]?.size ?? 1;
+  const isUniformTickStream =
+    sorted.every((t) => Math.abs(t.size - firstSz) < 1e-9 && typeof t.deltaPrice === 'number');
 
   // Group trades into time buckets
   const barMap = new Map<
@@ -432,10 +439,12 @@ export function buildOrderFlowReport(
       const diagBidBelow = raw.levels.get(lowerPrice)?.bidVol ?? 0;
       const diagAskAbove = raw.levels.get(upperPrice)?.askVol ?? 0;
 
-      // Require minimum meaningful volume so dust trades don't trigger false imbalances
-      const minMeaningful = Math.max(pocVolume * 0.08, 0.0001);
-      const buyRatio = diagBidBelow > 0 ? c.askVol / diagBidBelow : c.askVol >= minMeaningful * 2 ? imbalanceRatio + 1 : 0;
-      const sellRatio = diagAskAbove > 0 ? c.bidVol / diagAskAbove : c.bidVol >= minMeaningful * 2 ? imbalanceRatio + 1 : 0;
+      // Require minimum meaningful volume so dust trades / isolated 1-tick prints don't trigger false imbalances
+      const minMeaningful = isUniformTickStream
+        ? Math.max(pocVolume * 0.2, 2)
+        : Math.max(pocVolume * 0.08, 0.0001);
+      const buyRatio = diagBidBelow > 0 ? c.askVol / diagBidBelow : c.askVol >= (isUniformTickStream ? minMeaningful : minMeaningful * 2) ? imbalanceRatio + 1 : 0;
+      const sellRatio = diagAskAbove > 0 ? c.bidVol / diagAskAbove : c.bidVol >= (isUniformTickStream ? minMeaningful : minMeaningful * 2) ? imbalanceRatio + 1 : 0;
 
       let imbalance: FootprintLevel['imbalance'] = 'NONE';
       let ratio = 1;
@@ -540,14 +549,29 @@ export function buildOrderFlowReport(
     inValueArea: r.price >= val && r.price <= vah,
   }));
 
-  // Whale / Large trade threshold (95th percentile of sizes)
-  const sizesAsc = sorted.map((t) => t.size).sort((a, b) => a - b);
-  const p95Idx = Math.max(0, Math.floor(sizesAsc.length * 0.95) - 1);
-  const whaleThreshold = sizesAsc[p95Idx] ?? 0;
-  const largeTrades = sorted
-    .filter((t) => t.size >= whaleThreshold && whaleThreshold > 0)
-    .reverse()
-    .slice(0, 40);
+  // Whale / Large trade threshold (95th percentile of sizes, or 90th percentile of tick sweeps for OTC FX Spot)
+  let whaleThreshold = 0;
+  let largeTrades: OrderFlowTrade[] = [];
+  if (isUniformTickStream) {
+    const jumpsAsc = sorted
+      .map((t) => Math.abs(t.deltaPrice ?? 0))
+      .filter((d) => d > 0.001)
+      .sort((a, b) => a - b);
+    const p90Idx = Math.max(0, Math.floor(jumpsAsc.length * 0.9) - 1);
+    whaleThreshold = Math.max(0.05, Math.round((jumpsAsc[p90Idx] ?? 0.05) * 100) / 100);
+    largeTrades = sorted
+      .filter((t) => Math.abs(t.deltaPrice ?? 0) >= whaleThreshold)
+      .reverse()
+      .slice(0, 40);
+  } else {
+    const sizesAsc = sorted.map((t) => t.size).sort((a, b) => a - b);
+    const p95Idx = Math.max(0, Math.floor(sizesAsc.length * 0.95) - 1);
+    whaleThreshold = sizesAsc[p95Idx] ?? 0;
+    largeTrades = sorted
+      .filter((t) => t.size >= whaleThreshold && whaleThreshold > 0)
+      .reverse()
+      .slice(0, 40);
+  }
   const recentTrades = [...sorted].reverse().slice(0, 50);
 
   // Order flow regime detection (aggression vs absorption)
@@ -606,6 +630,7 @@ export function buildOrderFlowReport(
       vah,
       val,
       whaleThreshold,
+      isUniformTickStream,
       buyImbalanceTotal,
       sellImbalanceTotal,
       regime,

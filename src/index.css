@@ -114,3 +114,67 @@
 .dark .grid-scroll::-webkit-scrollbar-thumb {
   background: rgba(71, 85, 105, 0.55);
 }
+
+/* Mobile Chrome browser ergonomics (100dvh, safe-area bottom, no auto-zoom inputs) */
+.min-h-dvh-chrome {
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+
+.chrome-safe-bottom {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+.phone-view-frame {
+  container-type: inline-size;
+}
+
+/* Collapse multi-column desktop grids inside simulated Chrome Phone View (< 440px frame) */
+.phone-view-frame .lg\:grid-cols-12,
+.phone-view-frame .lg\:grid-cols-\[minmax\(0\,1fr\)_292px\],
+.phone-view-frame .xl\:grid-cols-5,
+.phone-view-frame .xl\:grid-cols-3,
+.phone-view-frame .lg\:grid-cols-3,
+.phone-view-frame .lg\:grid-cols-2,
+.phone-view-frame .md\:grid-cols-2,
+.phone-view-frame .sm\:grid-cols-3,
+.phone-view-frame .lg\:grid-cols-9 {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.phone-view-frame .xl\:col-span-2,
+.phone-view-frame .lg\:col-span-7,
+.phone-view-frame .lg\:col-span-5 {
+  grid-column: span 1 / span 1;
+}
+
+.phone-view-frame .lg\:flex-row {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+/* Prevent iOS/Android Chrome auto-zoom on input focus & optimize tap responsiveness */
+.phone-view-frame input:not([type='checkbox']):not([type='radio']),
+.phone-view-frame select,
+.phone-view-frame textarea {
+  font-size: 16px;
+}
+
+.phone-view-frame button,
+.phone-view-frame a {
+  touch-action: manipulation;
+}
+
+@media (max-width: 639px) {
+  input:not([type='checkbox']):not([type='radio']),
+  select,
+  textarea {
+    font-size: 16px;
+  }
+
+  button,
+  a {
+    touch-action: manipulation;
+  }
+}
+

@@ -844,6 +844,8 @@ export type OrderFlowInstrumentKey =
   | 'BTC-SPOT'
   | 'ETH-SPOT';
 
+export type OrderFlowFeedSource = 'okx_live_trades' | 'swissquote_fx_spot';
+
 export interface OrderFlowTrade {
   id: string;
   price: number;
@@ -851,6 +853,11 @@ export interface OrderFlowTrade {
   side: 'buy' | 'sell';
   ts: number;
   notional: number;
+  bid?: number;
+  ask?: number;
+  spread?: number;
+  deltaPrice?: number;
+  lpVenue?: string;
 }
 
 export interface OrderFlowBookLevel {
@@ -859,6 +866,7 @@ export interface OrderFlowBookLevel {
   total: number;
   notional: number;
   cumulativeSize: number;
+  lpLabel?: string;
 }
 
 export interface OrderFlowOrderBook {
@@ -871,6 +879,8 @@ export interface OrderFlowOrderBook {
   askTotal: number;
   buyPressurePct: number;
   updatedAt: number;
+  bookKind?: 'central_dom' | 'fx_lp_bbo';
+  sizeUnit?: string;
 }
 
 export interface OrderFlowResponse {
@@ -878,7 +888,8 @@ export interface OrderFlowResponse {
   instId: string;
   label: string;
   unit: string;
-  source: 'okx_live_trades';
+  source: OrderFlowFeedSource;
+  feedNote?: string;
   fetchedAt: number;
   lastPrice: number;
   trades: OrderFlowTrade[];

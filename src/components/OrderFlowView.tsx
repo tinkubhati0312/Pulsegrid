@@ -26,7 +26,7 @@ interface AssetItem {
 
 const FLOW_ASSETS: AssetItem[] = [
   { key: 'BTC-FUT', label: 'BTC Perp', tvSymbol: 'OKX:BTCUSDT.P' },
-  { key: 'XAUUSD', label: 'XAU/USD', tvSymbol: 'OANDA:XAUUSD' },
+  { key: 'XAUUSD', label: 'XAU/USD Spot', tvSymbol: 'OANDA:XAUUSD' },
   { key: 'ETH-FUT', label: 'ETH Perp', tvSymbol: 'OKX:ETHUSDT.P' },
   { key: 'BTC-SPOT', label: 'BTC Spot', tvSymbol: 'OKX:BTCUSDT' },
   { key: 'ETH-SPOT', label: 'ETH Spot', tvSymbol: 'OKX:ETHUSDT' },
@@ -110,14 +110,15 @@ export function OrderFlowView({ isDark, onOpenChart }: OrderFlowViewProps) {
     [selectedKey],
   );
 
-  // Reset tick step cleanly when switching instrument
+  // Reset tick step and snappy FX Spot bar cadence when switching instrument
   const handleSelectAsset = (nextKey: OrderFlowInstrumentKey) => {
     setSelectedKey(nextKey);
     const defaultStep = getDefaultTickStep(
       nextKey,
-      nextKey.startsWith('BTC') ? 51000 : nextKey.startsWith('ETH') ? 2600 : 3500,
+      nextKey.startsWith('BTC') ? 51000 : nextKey.startsWith('ETH') ? 2600 : 3560,
     );
     setTickSize(defaultStep);
+    setTimeframeSec(nextKey === 'XAUUSD' ? 15 : 60);
     setData(null);
     setLoading(true);
   };
@@ -169,7 +170,9 @@ export function OrderFlowView({ isDark, onOpenChart }: OrderFlowViewProps) {
               Live Order Flow &amp; Footprint Desk
             </h1>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Real executed exchange trades · Bid × Ask Footprint clusters, Cumulative Delta (CVD), diagonal imbalances, DOM walls &amp; whale tape
+              {data?.source === 'swissquote_fx_spot'
+                ? 'Live XAU/USD FX Spot LP BBO ticks (Swissquote) · Bid × Ask Tick-Rule Footprint, Cumulative Delta (CVD) & Multi-LP Ladder'
+                : 'Real executed exchange trades · Bid × Ask Footprint clusters, Cumulative Delta (CVD), diagonal imbalances, DOM walls & whale tape'}
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0">
@@ -317,13 +320,15 @@ export function OrderFlowView({ isDark, onOpenChart }: OrderFlowViewProps) {
           >
             <div className="p-3.5">
               <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                Last Price · {data.instId}
+                {data.source === 'swissquote_fx_spot'
+                  ? `Last Spot · ${data.instId} · Swissquote LP`
+                  : `Last Price · ${data.instId}`}
               </div>
               <div className="text-base font-bold font-mono-num text-slate-900 dark:text-white mt-0.5">
                 ${formatExactFlowPrice(data.lastPrice)}
               </div>
               <div className="text-[11px] font-mono-num text-slate-500 dark:text-slate-400 mt-0.5">
-                {report.summary.tradesPerMin}/min · {data.bufferedTradeCount.toLocaleString()} buffered
+                {report.summary.tradesPerMin}/min · {data.bufferedTradeCount.toLocaleString()} {data.source === 'swissquote_fx_spot' ? 'spot ticks' : 'buffered'}
               </div>
             </div>
 
@@ -413,10 +418,14 @@ export function OrderFlowView({ isDark, onOpenChart }: OrderFlowViewProps) {
               <div className="px-4 py-3 border-b border-slate-200/80 dark:border-slate-800/80 flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
-                    Time &amp; Sales Tape (Executed Prints)
+                    {report.summary.isUniformTickStream
+                      ? 'FX Spot Tick Tape (Swissquote Tick-Rule Prints)'
+                      : 'Time & Sales Tape (Executed Prints)'}
                   </h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    Whale filter highlights top 5% trades (≥ {formatFlowVolume(report.summary.whaleThreshold)} {data.unit})
+                    {report.summary.isUniformTickStream
+                      ? `Impulse filter highlights ≥ $${report.summary.whaleThreshold.toFixed(2)} single-tick Spot sweeps`
+                      : `Whale filter highlights top 5% trades (≥ ${formatFlowVolume(report.summary.whaleThreshold)} ${data.unit})`}
                   </p>
                 </div>
                 <div className="inline-flex items-center rounded-md border border-slate-200 dark:border-slate-800 bg-slate-100/80 dark:bg-[#0B111C] p-0.5">
@@ -429,7 +438,7 @@ export function OrderFlowView({ isDark, onOpenChart }: OrderFlowViewProps) {
                         : 'text-slate-500 dark:text-slate-400'
                     }`}
                   >
-                    All Prints
+                    {report.summary.isUniformTickStream ? 'All Ticks' : 'All Prints'}
                   </button>
                   <button
                     type="button"
@@ -440,7 +449,9 @@ export function OrderFlowView({ isDark, onOpenChart }: OrderFlowViewProps) {
                         : 'text-slate-500 dark:text-slate-400'
                     }`}
                   >
-                    Large / Whale ({report.largeTrades.length})
+                    {report.summary.isUniformTickStream
+                      ? `Impulse (${report.largeTrades.length})`
+                      : `Large / Whale (${report.largeTrades.length})`}
                   </button>
                 </div>
               </div>
@@ -452,13 +463,20 @@ export function OrderFlowView({ isDark, onOpenChart }: OrderFlowViewProps) {
                       <th className="py-2 px-4 text-left font-medium">Time</th>
                       <th className="py-2 px-3 text-left font-medium">Side</th>
                       <th className="py-2 px-3 text-right font-medium">Price</th>
-                      <th className="py-2 px-3 text-right font-medium">Size ({data.unit})</th>
-                      <th className="py-2 px-4 text-right font-medium">Notional</th>
+                      <th className="py-2 px-3 text-right font-medium">
+                        {report.summary.isUniformTickStream ? 'Spread' : `Size (${data.unit})`}
+                      </th>
+                      <th className="py-2 px-4 text-right font-medium">
+                        {report.summary.isUniformTickStream ? 'Tick Δ' : 'Notional'}
+                      </th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
                     {tapeRows.map((t) => {
-                      const isWhale = t.size >= report.summary.whaleThreshold && report.summary.whaleThreshold > 0;
+                      const isWhale = report.summary.isUniformTickStream
+                        ? Math.abs(t.deltaPrice ?? 0) >= report.summary.whaleThreshold && report.summary.whaleThreshold > 0
+                        : t.size >= report.summary.whaleThreshold && report.summary.whaleThreshold > 0;
+                      const dPx = t.deltaPrice ?? 0;
                       return (
                         <tr
                           key={t.id}
@@ -486,10 +504,24 @@ export function OrderFlowView({ isDark, onOpenChart }: OrderFlowViewProps) {
                             ${formatExactFlowPrice(t.price)}
                           </td>
                           <td className="py-1.5 px-3 text-right font-semibold text-slate-900 dark:text-slate-100">
-                            {formatFlowVolume(t.size)}
+                            {report.summary.isUniformTickStream
+                              ? `$${(t.spread ?? 0).toFixed(2)}`
+                              : formatFlowVolume(t.size)}
                           </td>
-                          <td className="py-1.5 px-4 text-right text-slate-600 dark:text-slate-300">
-                            {formatUsdCompact(t.notional)}
+                          <td
+                            className={`py-1.5 px-4 text-right ${
+                              report.summary.isUniformTickStream
+                                ? dPx > 0
+                                  ? 'text-emerald-600 dark:text-emerald-400 font-semibold'
+                                  : dPx < 0
+                                    ? 'text-rose-600 dark:text-rose-400 font-semibold'
+                                    : 'text-slate-500 dark:text-slate-400'
+                                : 'text-slate-600 dark:text-slate-300'
+                            }`}
+                          >
+                            {report.summary.isUniformTickStream
+                              ? `${dPx > 0 ? '+' : dPx < 0 ? '-' : ''}$${Math.abs(dPx).toFixed(2)}`
+                              : formatUsdCompact(t.notional)}
                           </td>
                         </tr>
                       );

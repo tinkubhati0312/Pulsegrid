@@ -6,6 +6,7 @@ import {
   buildOrderFlowReport,
   computeOrderFlowBookMetrics,
   computeValueArea,
+  formatExactFlowPrice,
   formatFlowPrice,
   formatFlowVolume,
   formatSignedVolume,
@@ -36,11 +37,14 @@ describe('orderFlowAnalytics', () => {
 
   it('buckets prices cleanly and picks sensible default tick sizes', () => {
     assert.equal(bucketPrice(51267.4, 10), 51270);
-    assert.equal(bucketPrice(3577.22, 0.5), 3577);
+    assert.equal(bucketPrice(3577.12, 0.25), 3577);
+    assert.equal(bucketPrice(3577.22, 0.25), 3577.25);
     assert.equal(bucketPrice(3577.32, 0.5), 3577.5);
     assert.equal(getDefaultTickStep('BTC-FUT', 51200), 10);
-    assert.equal(getDefaultTickStep('XAUUSD', 3577), 0.5);
+    assert.equal(getDefaultTickStep('XAUUSD', 3577), 0.25);
     assert.equal(formatFlowPrice(51270, 10), '51,270');
+    assert.equal(formatFlowPrice(3577.25, 0.25), '3,577.25');
+    assert.equal(formatExactFlowPrice(3568.79), '3,568.79');
     assert.equal(formatFlowVolume(12500), '12.5K');
     assert.equal(formatSignedVolume(-150), '-150');
   });
@@ -83,6 +87,22 @@ describe('orderFlowAnalytics', () => {
     assert.equal(bar2.delta, -9);
     assert.equal(bar2.cvd, 3);
     assert.ok(bar2.sellImbalances >= 1, 'should detect SELL diagonal imbalance in bar 2');
+  });
+
+  it('classifies XAU/USD Spot uniform tick streams and detects impulse sweeps cleanly', () => {
+    const base = 1_700_000_010;
+    const fxTicks: OrderFlowTrade[] = [
+      { id: 't1', ts: base * 1000, price: 3568.5, size: 1, side: 'buy', notional: 3568.5, spread: 0.5, deltaPrice: 0.04 },
+      { id: 't2', ts: (base + 2) * 1000, price: 3568.54, size: 1, side: 'buy', notional: 3568.54, spread: 0.5, deltaPrice: 0.04 },
+      { id: 't3', ts: (base + 4) * 1000, price: 3568.52, size: 1, side: 'sell', notional: 3568.52, spread: 0.5, deltaPrice: -0.02 },
+      { id: 't4', ts: (base + 6) * 1000, price: 3568.98, size: 1, side: 'buy', notional: 3568.98, spread: 0.5, deltaPrice: 0.46 },
+    ];
+    const report = buildOrderFlowReport(fxTicks, null, { timeframeSec: 15, tickSize: 0.25 });
+    assert.equal(report.summary.isUniformTickStream, true);
+    assert.equal(report.summary.totalVolume, 4);
+    assert.equal(report.summary.netDelta, 2);
+    assert.ok(report.largeTrades.some((t) => t.id === 't4'), 'should flag the $0.46 sweep as an impulse tick');
+    assert.ok(!report.largeTrades.some((t) => t.id === 't3'), 'should not flag tiny -$0.02 tick as an impulse');
   });
 
   it('calculates 70% Value Area (POC, VAH, VAL) accurately', () => {

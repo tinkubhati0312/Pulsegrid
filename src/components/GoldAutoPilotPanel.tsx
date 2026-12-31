@@ -56,6 +56,7 @@ interface GoldAutoPilotPanelProps {
   mt5Status?: Mt5StatusResponse | null;
   onPunchMt5?: (input: Mt5CreateOrderInput) => Promise<{ ok: boolean; error?: string }>;
   onOpenMt5Tab?: () => void;
+  phoneView?: boolean;
 }
 
 const EXIT_REASON_LABELS: Record<ClosedPaperTrade['exitReason'], string> = {
@@ -334,6 +335,7 @@ export function GoldAutoPilotPanel({
   mt5Status = null,
   onPunchMt5,
   onOpenMt5Tab,
+  phoneView = false,
 }: GoldAutoPilotPanelProps) {
   const [showSettings, setShowSettings] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -1018,6 +1020,178 @@ export function GoldAutoPilotPanel({
           <div className="px-4 py-10 text-center text-xs text-slate-400">
             Connecting to live COMEX Gold Futures (`GC=F`) feed...
           </div>
+        ) : phoneView ? (
+          <div className="divide-y divide-slate-200 dark:divide-slate-800">
+            {goldEval.plans.map((plan) => {
+              const entryGate = canOpenGoldTrade(openPositions, plan.side);
+              const canEnter =
+                entryGate.allowed && !lossHalted && !tradeCapHit && !goldEval.macroBlackout.active;
+              const sideCls =
+                plan.side === 'BUY'
+                  ? 'text-emerald-600 dark:text-emerald-400'
+                  : 'text-rose-600 dark:text-rose-400';
+
+              return (
+                <div
+                  key={plan.id}
+                  onClick={() => setSelectedPlanId(plan.id)}
+                  className={`p-3.5 space-y-2.5 cursor-pointer ${
+                    selectedPlan?.id === plan.id && !(selectedPlanId === null && goldOpen.length > 0)
+                      ? 'bg-amber-50/70 dark:bg-amber-500/10'
+                      : ''
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                          {plan.title}
+                        </span>
+                        <span className={`text-xs font-bold font-mono-num ${sideCls}`}>
+                          {plan.side} FUT
+                        </span>
+                        {plan.qualified && (
+                          <span className="text-[10px] font-bold uppercase text-emerald-600 dark:text-emerald-400">
+                            Triggered
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                        {plan.subtitle} · {plan.lots}L ({plan.quantity} oz) · Risk ${plan.riskAmount.toFixed(0)}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-4 gap-1.5 p-2 rounded-md bg-slate-50 dark:bg-slate-900/60 border border-slate-100 dark:border-slate-800 text-[11px] font-mono-num">
+                    <div>
+                      <div className="text-[10px] text-slate-400">Entry</div>
+                      <div className="font-semibold text-slate-900 dark:text-slate-100">${plan.entryPrice.toFixed(2)}</div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] text-slate-400">SL</div>
+                      <div className="font-semibold text-rose-600 dark:text-rose-400">${plan.stopLoss.toFixed(2)}</div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] text-slate-400">T1 ({plan.rrT1}R)</div>
+                      <div className="font-semibold text-emerald-600 dark:text-emerald-400">${plan.target1.toFixed(2)}</div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] text-slate-400">T2 ({plan.rrT2}R)</div>
+                      <div className="font-semibold text-slate-700 dark:text-slate-200">${plan.target2.toFixed(2)}</div>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[10.5px]">
+                    {plan.checks.map((chk) => (
+                      <span
+                        key={chk.label}
+                        className={`inline-flex items-center gap-0.5 ${
+                          chk.passed
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : 'text-rose-500/90 dark:text-rose-400/90'
+                        }`}
+                      >
+                        {chk.passed ? (
+                          <CheckCircle2 className="w-3 h-3 shrink-0" aria-hidden="true" />
+                        ) : (
+                          <XCircle className="w-3 h-3 shrink-0" aria-hidden="true" />
+                        )}
+                        {chk.label}
+                      </span>
+                    ))}
+                  </div>
+
+                  <div className="flex items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onExecutePlan(plan);
+                      }}
+                      disabled={!canEnter}
+                      className={`flex-1 min-h-[44px] px-3 py-2 text-xs font-semibold rounded-md border transition-colors whitespace-nowrap ${
+                        !canEnter
+                          ? 'border-slate-200 dark:border-slate-800 text-slate-400 dark:text-slate-600 cursor-not-allowed'
+                          : plan.side === 'BUY'
+                            ? 'bg-emerald-600 border-emerald-600 text-white hover:bg-emerald-700'
+                            : 'bg-rose-600 border-rose-600 text-white hover:bg-rose-700'
+                      }`}
+                    >
+                      {hasAnyGoldOpen
+                        ? goldExposure.activeSide && goldExposure.activeSide !== plan.side
+                          ? `Locked (${goldExposure.activeSide})`
+                          : 'Open'
+                        : `Paper ${plan.side}`}
+                    </button>
+                    {onPunchMt5 && (
+                      <button
+                        type="button"
+                        disabled={
+                          mt5BusyId === plan.id ||
+                          Boolean(mt5Status?.settings.killSwitchActive) ||
+                          (hasAnyGoldOpen && goldExposure.activeSide !== plan.side)
+                        }
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void (async () => {
+                            setMt5BusyId(plan.id);
+                            setMt5Notice(null);
+                            const oz = plan.quantity;
+                            const lots = Math.max(0.01, Math.round((oz / 100) * 100) / 100);
+                            const res = await onPunchMt5({
+                              action: plan.side,
+                              symbol: plan.contract || 'MGC',
+                              lots,
+                              entryPrice: plan.entryPrice,
+                              stopLoss: plan.stopLoss,
+                              target: plan.target2,
+                              comment: `PG_GF_${plan.id}`.slice(0, 31),
+                              source: 'manual',
+                            });
+                            setMt5BusyId(null);
+                            if (res.ok) {
+                              const modeLabel =
+                                mt5Status?.settings.executionMode === 'dry_run'
+                                  ? 'Dry-Run'
+                                  : 'MT5 Queue';
+                              setMt5Notice({
+                                tone: 'ok',
+                                text: `${modeLabel}: ${plan.side} ${plan.contract}→MT5 ${lots.toFixed(2)}L (SL $${plan.stopLoss.toFixed(2)}, TP $${plan.target2.toFixed(2)}).`,
+                              });
+                            } else {
+                              setMt5Notice({
+                                tone: 'err',
+                                text: res.error ?? 'MT5 order rejected.',
+                              });
+                            }
+                          })();
+                        }}
+                        className="min-h-[44px] inline-flex items-center justify-center gap-1 px-3 py-2 text-xs font-semibold rounded-md border border-blue-500/40 text-blue-600 dark:text-blue-400 hover:bg-blue-500/10 disabled:opacity-45 whitespace-nowrap"
+                      >
+                        <Send className="w-3.5 h-3.5" aria-hidden="true" />
+                        {mt5BusyId === plan.id ? '...' : 'MT5'}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void handleCopy(plan);
+                      }}
+                      aria-label={`Copy broker ticket for ${plan.title}`}
+                      className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-md border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300"
+                    >
+                      {copiedId === plan.id ? (
+                        <Check className="w-4 h-4 text-emerald-500" />
+                      ) : (
+                        <ClipboardCopy className="w-4 h-4" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         ) : (
           <div className="overflow-x-auto grid-scroll">
             <table className="w-full min-w-[960px] text-left border-collapse">
@@ -1283,11 +1457,51 @@ export function GoldAutoPilotPanel({
           </div>
         </div>
 
-        <div className="overflow-x-auto grid-scroll">
+        <div className={phoneView ? '' : 'overflow-x-auto grid-scroll'}>
           {bookTab === 'positions' ? (
             goldOpen.length === 0 ? (
               <div className="px-4 py-8 text-center text-xs text-slate-500 dark:text-slate-400">
                 No open Gold Futures positions. Click <strong>Paper SELL / BUY</strong> on a setup above or turn <strong>Gold Auto: ON</strong> to automate entries when a trigger fires.
+              </div>
+            ) : phoneView ? (
+              <div className="divide-y divide-slate-200 dark:divide-slate-800">
+                {goldOpen.map((pos) => (
+                  <div key={pos.id} className="p-3.5 space-y-2.5 text-xs">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="font-bold text-slate-900 dark:text-slate-100">
+                          {pos.contractLabel || 'MGC (10 oz)'}
+                        </div>
+                        <div className={`font-bold font-mono-num text-[11px] ${pos.side === 'BUY' ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
+                          {pos.side} FUT · {pos.t1Hit ? 'SL @ Cost' : formatTimeShort(pos.openedAt)}
+                        </div>
+                      </div>
+                      <div className={`text-right font-mono-num font-bold text-sm ${pos.unrealizedPnL > 0 ? 'text-emerald-600 dark:text-emerald-400' : pos.unrealizedPnL < 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-500'}`}>
+                        {pos.unrealizedPnL >= 0 ? '+' : ''}
+                        {fmtUsd(pos.unrealizedPnL)}
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-4 gap-1.5 p-2 rounded-md bg-slate-50 dark:bg-slate-900/60 border border-slate-100 dark:border-slate-800 text-[11px] font-mono-num">
+                      <div><div className="text-[10px] text-slate-400">Entry</div><div>${pos.entryPrice.toFixed(2)}</div></div>
+                      <div><div className="text-[10px] text-slate-400">Live</div><div className="font-semibold text-amber-600 dark:text-amber-400">${pos.currentPrice.toFixed(2)}</div></div>
+                      <div><div className="text-[10px] text-slate-400">SL</div><div className="text-rose-600 dark:text-rose-400">${pos.stopLoss.toFixed(2)}</div></div>
+                      <div><div className="text-[10px] text-slate-400">T1/T2</div><div>${pos.target1.toFixed(2)}</div></div>
+                    </div>
+                    {pos.reason && (
+                      <div className="text-[11px] text-slate-600 dark:text-slate-300 leading-snug">
+                        <strong className="text-amber-600 dark:text-amber-400">Logic: </strong>
+                        {pos.reason}
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onClosePosition(pos.id)}
+                      className="w-full min-h-[44px] px-3 py-2 text-xs font-semibold rounded-md border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-rose-500 hover:text-rose-600"
+                    >
+                      Close Gold Position
+                    </button>
+                  </div>
+                ))}
               </div>
             ) : (
               <table className="w-full min-w-[820px] text-left border-collapse text-xs">
@@ -1387,6 +1601,31 @@ export function GoldAutoPilotPanel({
           ) : goldClosed.length === 0 ? (
             <div className="px-4 py-8 text-center text-xs text-slate-500 dark:text-slate-400">
               No closed Gold Futures trades yet. Completed SL, T1, T2, Macro Flip, and manual exits appear here automatically.
+            </div>
+          ) : phoneView ? (
+            <div className="divide-y divide-slate-200 dark:divide-slate-800">
+              {goldClosed.map((t) => (
+                <div key={t.id} className="p-3.5 space-y-1.5 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="font-semibold text-slate-900 dark:text-slate-100">
+                      {t.contractLabel || 'MGC (10 oz)'}
+                    </div>
+                    <div className={`font-mono-num font-bold ${t.pnl > 0 ? 'text-emerald-600 dark:text-emerald-400' : t.pnl < 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-500'}`}>
+                      {t.pnl >= 0 ? '+' : ''}
+                      {fmtUsd(t.pnl)}
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] font-mono-num text-slate-500 dark:text-slate-400">
+                    <span>{t.side} FUT · ${t.entryPrice.toFixed(2)} → ${t.exitPrice.toFixed(2)}</span>
+                    <span>{EXIT_REASON_LABELS[t.exitReason]} · {formatTimeShort(t.closedAt)}</span>
+                  </div>
+                  {t.note && (
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
+                      {t.note}
+                    </div>
+                  )}
+                </div>
+              ))}
             </div>
           ) : (
             <table className="w-full min-w-[780px] text-left border-collapse text-xs">

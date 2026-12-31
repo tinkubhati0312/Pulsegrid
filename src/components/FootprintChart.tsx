@@ -119,7 +119,8 @@ export function FootprintChart({
             Footprint Cluster Chart
           </h2>
           <span className="text-xs font-mono-num text-slate-500 dark:text-slate-400">
-            {label} · {report.bars.length} bars · tick {report.tickSize} · {report.summary.tradeCount.toLocaleString()} real trades ({unit})
+            {label} · {report.bars.length} bars · tick {report.tickSize} · {report.summary.tradeCount.toLocaleString()}{' '}
+            {unit === 'ticks' ? 'spot ticks' : `real trades (${unit})`}
           </span>
         </div>
 

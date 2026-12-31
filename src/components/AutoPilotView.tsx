@@ -9,10 +9,12 @@ import {
   ClipboardCopy,
   Download,
   LineChart,
+  Monitor,
   Play,
   RotateCcw,
   ShieldAlert,
   SlidersHorizontal,
+  Smartphone,
   Square,
   Wallet,
   XCircle,
@@ -111,6 +113,8 @@ interface AutoPilotViewProps {
   onCancelMt5Order?: (orderId: string) => Promise<void>;
   onClearMt5DryRun?: () => Promise<number>;
   onKillSwitchMt5?: (active: boolean, closeAll: boolean) => Promise<void>;
+  phoneView?: boolean;
+  onTogglePhoneView?: () => void;
 }
 
 const EXIT_REASON_LABELS: Record<ClosedPaperTrade['exitReason'], string> = {
@@ -167,6 +171,8 @@ export function AutoPilotView({
   onCancelMt5Order,
   onClearMt5DryRun,
   onKillSwitchMt5,
+  phoneView = false,
+  onTogglePhoneView,
 }: AutoPilotViewProps) {
   const [deskTab, setDeskTab] = useState<'equities' | 'gold' | 'xauusd' | 'crypto' | 'mt5'>(initialDesk);
   const [setupFilter, setSetupFilter] = useState<'top5' | 'qualified' | 'all'>('top5');
@@ -289,19 +295,21 @@ export function AutoPilotView({
   return (
     <div className="space-y-5">
       {/* Top Engine Switcher: Equities F&O vs Gold Futures vs XAUUSD Spot vs BTC/ETH */}
-      {(showGoldSwitcher || showXauSwitcher || showCryptoSwitcher) && (
-        <div className="flex flex-wrap items-center justify-between gap-3">
+      {(showGoldSwitcher || showXauSwitcher || showCryptoSwitcher || onTogglePhoneView) && (
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div
             role="tablist"
             aria-label="Auto-Pilot asset desk"
-            className="inline-flex flex-wrap items-center p-0.5 rounded-md bg-slate-200/80 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs"
+            className={`${
+              phoneView ? 'w-full flex overflow-x-auto grid-scroll' : 'inline-flex flex-wrap'
+            } items-center p-0.5 rounded-md bg-slate-200/80 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs`}
           >
             <button
               type="button"
               role="tab"
               aria-selected={deskTab === 'equities'}
               onClick={() => setDeskTab('equities')}
-              className={`px-3.5 py-1.5 rounded font-semibold transition-colors whitespace-nowrap ${
+              className={`px-3.5 ${phoneView ? 'min-h-[40px]' : 'py-1.5'} rounded font-semibold transition-colors whitespace-nowrap shrink-0 ${
                 deskTab === 'equities'
                   ? 'bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-xs'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
@@ -416,35 +424,62 @@ export function AutoPilotView({
               </button>
             )}
           </div>
-          {deskTab === 'gold' && goldDesk?.gold && (
-            <span className="text-[11px] font-mono-num text-slate-500 dark:text-slate-400">
-              COMEX GC=F Live · <strong className="text-amber-600 dark:text-amber-400">${goldDesk.gold.price.toFixed(2)}</strong>
-            </span>
-          )}
-          {deskTab === 'xauusd' && xauData?.spot && (
-            <span className="text-[11px] font-mono-num text-slate-500 dark:text-slate-400">
-              XAU/USD Spot · <strong className="text-amber-600 dark:text-amber-400">${xauData.spot.price.toFixed(2)}</strong>
-              <span className="ml-2 text-slate-400">Spread ${xauData.spot.spread.toFixed(2)}</span>
-            </span>
-          )}
-          {deskTab === 'crypto' && cryptoData?.btcFutures && (
-            <span className="text-[11px] font-mono-num text-slate-500 dark:text-slate-400">
-              BTC Perp <strong className="text-amber-600 dark:text-amber-400">${cryptoData.btcFutures.price.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
-              {cryptoData.ethFutures && (
-                <span className="ml-2 text-slate-400">
-                  ETH ${cryptoData.ethFutures.price.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                </span>
-              )}
-            </span>
-          )}
-          {deskTab === 'mt5' && mt5Status && (
-            <span className="text-[11px] font-mono-num text-slate-500 dark:text-slate-400">
-              Mode <strong className="text-slate-800 dark:text-slate-200 uppercase">{mt5Status.settings.executionMode.replace('_', ' ')}</strong>
-              <span className="ml-2 text-slate-400">
-                {mt5Status.ordersToday}/{mt5Status.settings.maxOrdersPerDay} today
+          <div className={`flex flex-wrap items-center gap-2 ${phoneView ? 'w-full justify-between' : ''}`}>
+            {deskTab === 'gold' && goldDesk?.gold && (
+              <span className="text-[11px] font-mono-num text-slate-500 dark:text-slate-400">
+                COMEX GC=F Live · <strong className="text-amber-600 dark:text-amber-400">${goldDesk.gold.price.toFixed(2)}</strong>
               </span>
-            </span>
-          )}
+            )}
+            {deskTab === 'xauusd' && xauData?.spot && (
+              <span className="text-[11px] font-mono-num text-slate-500 dark:text-slate-400">
+                XAU/USD Spot · <strong className="text-amber-600 dark:text-amber-400">${xauData.spot.price.toFixed(2)}</strong>
+                <span className="ml-2 text-slate-400">Spread ${xauData.spot.spread.toFixed(2)}</span>
+              </span>
+            )}
+            {deskTab === 'crypto' && cryptoData?.btcFutures && (
+              <span className="text-[11px] font-mono-num text-slate-500 dark:text-slate-400">
+                BTC Perp <strong className="text-amber-600 dark:text-amber-400">${cryptoData.btcFutures.price.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+                {cryptoData.ethFutures && (
+                  <span className="ml-2 text-slate-400">
+                    ETH ${cryptoData.ethFutures.price.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  </span>
+                )}
+              </span>
+            )}
+            {deskTab === 'mt5' && mt5Status && (
+              <span className="text-[11px] font-mono-num text-slate-500 dark:text-slate-400">
+                Mode <strong className="text-slate-800 dark:text-slate-200 uppercase">{mt5Status.settings.executionMode.replace('_', ' ')}</strong>
+                <span className="ml-2 text-slate-400">
+                  {mt5Status.ordersToday}/{mt5Status.settings.maxOrdersPerDay} today
+                </span>
+              </span>
+            )}
+            {onTogglePhoneView && (
+              <button
+                type="button"
+                onClick={onTogglePhoneView}
+                aria-pressed={phoneView}
+                title="Switch Entry desk between Chrome Phone View and Desktop View"
+                className={`inline-flex items-center gap-1.5 px-3 min-h-[38px] rounded-md border text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                  phoneView
+                    ? 'border-blue-500 bg-blue-600 text-white'
+                    : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-blue-500'
+                }`}
+              >
+                {phoneView ? (
+                  <>
+                    <Monitor className="w-3.5 h-3.5" aria-hidden="true" />
+                    Desktop View
+                  </>
+                ) : (
+                  <>
+                    <Smartphone className="w-3.5 h-3.5" aria-hidden="true" />
+                    Phone View
+                  </>
+                )}
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -463,6 +498,7 @@ export function AutoPilotView({
           mt5Status={mt5Status}
           onPunchMt5={onPunchMt5}
           onOpenMt5Tab={() => setDeskTab('mt5')}
+          phoneView={phoneView}
         />
       ) : showXauSwitcher && deskTab === 'xauusd' && xauRules && onUpdateXauRules && onExecuteXauPlan && onResetXauPaper && onXauVenueChange ? (
         <XauUsdAutoPilotPanel
@@ -482,6 +518,7 @@ export function AutoPilotView({
           mt5Status={mt5Status}
           onPunchMt5={onPunchMt5}
           onOpenMt5Tab={() => setDeskTab('mt5')}
+          phoneView={phoneView}
         />
       ) : showCryptoSwitcher && deskTab === 'crypto' && cryptoRules && onUpdateCryptoRules && onExecuteCryptoPlan && onResetCryptoPaper ? (
         <CryptoAutoPilotPanel
@@ -495,6 +532,7 @@ export function AutoPilotView({
           onClosePosition={onClosePosition}
           onResetCryptoPaper={onResetCryptoPaper}
           onOpenCryptoDesk={onOpenCryptoDesk}
+          phoneView={phoneView}
         />
       ) : deskTab === 'mt5' && onUpdateMt5Settings && onPunchMt5 && onCancelMt5Order && onKillSwitchMt5 && onRefreshMt5 ? (
         <Mt5BridgePanel
@@ -509,6 +547,7 @@ export function AutoPilotView({
           onCancelOrder={onCancelMt5Order}
           onClearDryRun={onClearMt5DryRun}
           onKillSwitch={onKillSwitchMt5}
+          phoneView={phoneView}
         />
       ) : (
       <>
@@ -1019,10 +1058,157 @@ export function AutoPilotView({
           </div>
         </div>
 
-        <div className="overflow-x-auto grid-scroll">
+        <div className={phoneView ? '' : 'overflow-x-auto grid-scroll'}>
           {displayedCandidates.length === 0 ? (
             <div className="px-4 py-10 text-center text-xs text-slate-500 dark:text-slate-400">
               No stocks currently pass all 5 rules. Switch to <strong>All Top</strong> to see which rule is blocking near-miss setups, or adjust thresholds under <strong>Rules</strong>.
+            </div>
+          ) : phoneView ? (
+            <div className="divide-y divide-slate-200 dark:divide-slate-800">
+              {displayedCandidates.map((c) => {
+                const isOpen = openSymbolSet.has(c.symbol);
+                const slotFull = marketOpen.length >= rules.maxOpenPositions;
+                const fnoReady = true;
+                const inst = c.instrumentType ?? 'FUT';
+                const isOption = inst === 'OPT_CE' || inst === 'OPT_PE';
+                const orderSide = isOption ? 'BUY' : c.side;
+                const instTag =
+                  inst === 'OPT_CE' ? 'CE' : inst === 'OPT_PE' ? 'PE' : 'FUT';
+                const canEnter =
+                  c.qualified &&
+                  fnoReady &&
+                  !isOpen &&
+                  !slotFull &&
+                  !lossHalted &&
+                  !tradeCapHit;
+                const sideCls =
+                  orderSide === 'BUY'
+                    ? 'text-emerald-600 dark:text-emerald-400'
+                    : 'text-rose-600 dark:text-rose-400';
+
+                return (
+                  <div
+                    key={c.symbol}
+                    className={`p-3.5 space-y-2.5 ${c.qualified ? '' : 'opacity-80'}`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                            {c.contractLabel || c.symbol}
+                          </span>
+                          <span className={`text-xs font-bold font-mono-num ${sideCls}`}>
+                            {orderSide} {instTag}
+                          </span>
+                          {c.counterTrend && (
+                            <span className="text-[10px] font-semibold text-amber-600 dark:text-amber-400">
+                              0.5× CT
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] font-mono-num text-slate-500 dark:text-slate-400 mt-0.5">
+                          Spot {formatPrice(c.price, market)} ({formatSignedPct(c.changePct)}) · RF {c.rFactor.toFixed(2)} · {c.relVolume.toFixed(2)}x
+                        </div>
+                      </div>
+                      <span className="text-xs font-bold font-mono-num text-blue-600 dark:text-blue-400 shrink-0">
+                        {c.confidence}%
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-4 gap-1.5 p-2 rounded-md bg-slate-50 dark:bg-slate-900/60 border border-slate-100 dark:border-slate-800 text-[11px] font-mono-num">
+                      <div>
+                        <div className="text-[10px] text-slate-400">Entry</div>
+                        <div className="font-semibold text-slate-900 dark:text-slate-100">{formatPrice(c.entryPrice, market)}</div>
+                      </div>
+                      <div>
+                        <div className="text-[10px] text-slate-400">SL</div>
+                        <div className="font-semibold text-rose-600 dark:text-rose-400">{formatPrice(c.stopLoss, market)}</div>
+                      </div>
+                      <div>
+                        <div className="text-[10px] text-slate-400">T1</div>
+                        <div className="font-semibold text-emerald-600 dark:text-emerald-400">{formatPrice(c.target1, market)}</div>
+                      </div>
+                      <div>
+                        <div className="text-[10px] text-slate-400">T2</div>
+                        <div className="font-semibold text-slate-700 dark:text-slate-200">{formatPrice(c.target2, market)}</div>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[10.5px]">
+                      {c.checks.map((chk) => (
+                        <span
+                          key={chk.label}
+                          className={`inline-flex items-center gap-0.5 ${
+                            chk.passed
+                              ? 'text-emerald-600 dark:text-emerald-400'
+                              : 'text-rose-500/90 dark:text-rose-400/90'
+                          }`}
+                        >
+                          {chk.passed ? (
+                            <CheckCircle2 className="w-3 h-3 shrink-0" aria-hidden="true" />
+                          ) : (
+                            <XCircle className="w-3 h-3 shrink-0" aria-hidden="true" />
+                          )}
+                          {chk.label}
+                        </span>
+                      ))}
+                    </div>
+
+                    {!c.qualified && c.reason && (
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                        {c.reason}
+                      </div>
+                    )}
+
+                    <div className="flex items-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => onExecutePaper(c)}
+                        disabled={!canEnter}
+                        className={`flex-1 min-h-[44px] px-3 py-2 text-xs font-semibold rounded-md border transition-colors ${
+                          isOpen
+                            ? 'border-slate-200 dark:border-slate-700 text-slate-400 cursor-default'
+                            : canEnter
+                              ? orderSide === 'BUY'
+                                ? 'bg-emerald-600 border-emerald-600 text-white hover:bg-emerald-700'
+                                : 'bg-rose-600 border-rose-600 text-white hover:bg-rose-700'
+                              : 'border-slate-200 dark:border-slate-800 text-slate-400 dark:text-slate-600 cursor-not-allowed'
+                        }`}
+                      >
+                        {isOpen
+                          ? 'Open'
+                          : tradeCapHit && c.qualified
+                            ? 'Day Cap'
+                            : c.qualified
+                              ? isOption
+                                ? `Buy ${instTag}`
+                                : `Fut ${orderSide}`
+                              : 'Blocked'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyTicket(c)}
+                        aria-label={`Copy order ticket for ${c.symbol}`}
+                        className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-md border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300"
+                      >
+                        {copiedSymbol === c.symbol ? (
+                          <Check className="w-4 h-4 text-emerald-500" />
+                        ) : (
+                          <ClipboardCopy className="w-4 h-4" />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onViewChart(c.symbol)}
+                        aria-label={`Open live chart for ${c.symbol}`}
+                        className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-md border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300"
+                      >
+                        <LineChart className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           ) : (
             <table className="w-full min-w-[980px] text-left border-collapse">
@@ -1286,11 +1472,49 @@ export function AutoPilotView({
           </span>
         </div>
 
-        <div className="overflow-x-auto grid-scroll">
+        <div className={phoneView ? '' : 'overflow-x-auto grid-scroll'}>
           {bookTab === 'positions' ? (
             marketOpen.length === 0 ? (
               <div className="px-4 py-8 text-center text-xs text-slate-500 dark:text-slate-400">
                 No open F&amp;O positions. Click <strong>Fut BUY/SELL</strong> or <strong>Buy CE/PE</strong> on a qualified F&amp;O setup above, or toggle <strong>Auto-Trade: ON</strong>.
+              </div>
+            ) : phoneView ? (
+              <div className="divide-y divide-slate-200 dark:divide-slate-800">
+                {marketOpen.map((pos) => {
+                  const inst = pos.instrumentType ?? 'FUT';
+                  const tag = inst === 'OPT_CE' ? 'CE' : inst === 'OPT_PE' ? 'PE' : 'FUT';
+                  return (
+                    <div key={pos.id} className="p-3.5 space-y-2.5 text-xs">
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <div className="font-bold text-slate-900 dark:text-slate-100">
+                            {pos.contractLabel || `${pos.symbol} FUT`}
+                          </div>
+                          <div className={`font-bold font-mono-num text-[11px] ${pos.side === 'BUY' ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
+                            {pos.side} {tag} · {formatTimeShort(pos.openedAt)}
+                          </div>
+                        </div>
+                        <div className={`text-right font-mono-num font-bold text-sm ${pos.unrealizedPnL > 0 ? 'text-emerald-600 dark:text-emerald-400' : pos.unrealizedPnL < 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-500'}`}>
+                          {pos.unrealizedPnL >= 0 ? '+' : ''}
+                          {formatPrice(pos.unrealizedPnL, market)}
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-4 gap-1.5 p-2 rounded-md bg-slate-50 dark:bg-slate-900/60 border border-slate-100 dark:border-slate-800 text-[11px] font-mono-num">
+                        <div><div className="text-[10px] text-slate-400">Entry</div><div>{formatPrice(pos.entryPrice, market)}</div></div>
+                        <div><div className="text-[10px] text-slate-400">LTP</div><div className="font-semibold">{formatPrice(pos.currentPrice, market)}</div></div>
+                        <div><div className="text-[10px] text-slate-400">SL</div><div className="text-rose-600 dark:text-rose-400">{formatPrice(pos.stopLoss, market)}</div></div>
+                        <div><div className="text-[10px] text-slate-400">T1/T2</div><div>{formatPrice(pos.target1, market)}</div></div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onClosePosition(pos.id)}
+                        className="w-full min-h-[44px] px-3 py-2 text-xs font-semibold rounded-md border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-rose-500 hover:text-rose-600"
+                      >
+                        Close Position
+                      </button>
+                    </div>
+                  );
+                })}
               </div>
             ) : (
               <table className="w-full min-w-[820px] text-left border-collapse text-xs">
@@ -1387,6 +1611,26 @@ export function AutoPilotView({
           ) : marketClosed.length === 0 ? (
             <div className="px-4 py-8 text-center text-xs text-slate-500 dark:text-slate-400">
               No closed F&amp;O paper trades yet. Completed SL, T1, T2, and manual exits appear here automatically.
+            </div>
+          ) : phoneView ? (
+            <div className="divide-y divide-slate-200 dark:divide-slate-800">
+              {marketClosed.map((t) => (
+                <div key={t.id} className="p-3.5 space-y-1.5 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="font-semibold text-slate-900 dark:text-slate-100">
+                      {t.contractLabel || `${t.symbol} FUT`}
+                    </div>
+                    <div className={`font-mono-num font-bold ${t.pnl > 0 ? 'text-emerald-600 dark:text-emerald-400' : t.pnl < 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-500'}`}>
+                      {t.pnl >= 0 ? '+' : ''}
+                      {formatPrice(t.pnl, market)}
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] font-mono-num text-slate-500 dark:text-slate-400">
+                    <span>{t.side} · {formatPrice(t.entryPrice, market)} → {formatPrice(t.exitPrice, market)}</span>
+                    <span>{EXIT_REASON_LABELS[t.exitReason]} · {formatTimeShort(t.closedAt)}</span>
+                  </div>
+                </div>
+              ))}
             </div>
           ) : (
             <table className="w-full min-w-[780px] text-left border-collapse text-xs">

@@ -17,12 +17,34 @@ export type SmcActionVerdict =
   | 'WAIT_FOR_PREMIUM_SELL'
   | 'WAIT_FOR_CONFIRMATION';
 
+export type SmcStructureTier = 'STL' | 'STH' | 'ITL' | 'ITH' | 'LTL' | 'LTH';
+
 export interface SmcSwingPoint {
   index: number;
   time: number;
   price: number;
   type: 'HIGH' | 'LOW';
   label?: 'HH' | 'HL' | 'LH' | 'LL';
+  tier?: SmcStructureTier;
+}
+
+export interface SmcStructureHierarchySummary {
+  latestSth: SmcSwingPoint | null;
+  latestStl: SmcSwingPoint | null;
+  latestIth: SmcSwingPoint | null;
+  latestItl: SmcSwingPoint | null;
+  latestLth: SmcSwingPoint | null;
+  latestLtl: SmcSwingPoint | null;
+  counts: {
+    sth: number;
+    stl: number;
+    ith: number;
+    itl: number;
+    lth: number;
+    ltl: number;
+  };
+  macroBias: SmcBias;
+  intermediateBias: SmcBias;
 }
 
 export interface SmcStructureBreak {
@@ -61,6 +83,66 @@ export interface SmcFairValueGap {
   mid: number;
   size: number;
   status: 'OPEN' | 'PARTIAL' | 'FILLED';
+}
+
+export type SmcFlippedZoneStatus = 'ACTIVE' | 'TESTED' | 'INVALIDATED';
+
+export interface SmcBreakerBlock {
+  id: string;
+  kind: 'BULLISH_BREAKER' | 'BEARISH_BREAKER';
+  index: number;
+  flipIndex: number;
+  time: number;
+  flipTime: number;
+  low: number;
+  high: number;
+  mid: number;
+  sweptLevel: number;
+  status: SmcFlippedZoneStatus;
+  reason: string;
+}
+
+export interface SmcMitigationBlock {
+  id: string;
+  kind: 'BULLISH_MITIGATION' | 'BEARISH_MITIGATION';
+  index: number;
+  flipIndex: number;
+  time: number;
+  flipTime: number;
+  low: number;
+  high: number;
+  mid: number;
+  status: SmcFlippedZoneStatus;
+  reason: string;
+}
+
+export interface SmcInverseFvg {
+  id: string;
+  kind: 'BULLISH_IFVG' | 'BEARISH_IFVG';
+  originKind: 'BULLISH_FVG' | 'BEARISH_FVG';
+  index: number;
+  flipIndex: number;
+  time: number;
+  flipTime: number;
+  low: number;
+  high: number;
+  mid: number;
+  status: SmcFlippedZoneStatus;
+  reason: string;
+}
+
+export interface SmcBalancedPriceRange {
+  id: string;
+  bias: 'BULLISH' | 'BEARISH';
+  index: number;
+  time: number;
+  low: number;
+  high: number;
+  mid: number;
+  bullFvgId: string;
+  bearFvgId: string;
+  status: SmcFlippedZoneStatus;
+  reason: string;
 }
 
 export interface SmcLiquidityPool {
@@ -102,7 +184,7 @@ export interface SmcDealingRange {
 
 export interface SmcEventItem {
   id: string;
-  kind: 'SWEEP' | 'CHOCH' | 'BOS' | 'OB' | 'FVG';
+  kind: 'SWEEP' | 'CHOCH' | 'BOS' | 'OB' | 'FVG' | 'BREAKER' | 'MITIGATION' | 'IFVG' | 'BPR';
   direction: 'BULLISH' | 'BEARISH';
   title: string;
   detail: string;
@@ -143,9 +225,14 @@ export interface SmcAnalysisReport {
   confidencePct: number;
   structureHeadline: string;
   swings: SmcSwingPoint[];
+  structureHierarchy: SmcStructureHierarchySummary;
   structureBreaks: SmcStructureBreak[];
   orderBlocks: SmcOrderBlock[];
+  breakerBlocks: SmcBreakerBlock[];
+  mitigationBlocks: SmcMitigationBlock[];
   fvgs: SmcFairValueGap[];
+  inverseFvgs: SmcInverseFvg[];
+  bprs: SmcBalancedPriceRange[];
   liquidityPools: SmcLiquidityPool[];
   sweeps: SmcLiquiditySweep[];
   dealingRange: SmcDealingRange;
@@ -229,16 +316,124 @@ export function detectSwingPoints(candles: Candle[], lookback = 3): SmcSwingPoin
 
   let prevHigh: number | null = null;
   let prevLow: number | null = null;
-  return filtered.map((pt) => {
+  const labeled = filtered.map((pt): SmcSwingPoint => {
     if (pt.type === 'HIGH') {
       const label = prevHigh === null ? undefined : pt.price > prevHigh ? 'HH' : 'LH';
       prevHigh = pt.price;
-      return { ...pt, label };
+      return { ...pt, label, tier: 'STH' };
     }
     const label = prevLow === null ? undefined : pt.price > prevLow ? 'HL' : 'LL';
     prevLow = pt.price;
-    return { ...pt, label };
+    return { ...pt, label, tier: 'STL' };
   });
+
+  return classifyStructureHierarchy(labeled).swings;
+}
+
+export function classifyStructureHierarchy(rawSwings: SmcSwingPoint[]): {
+  swings: SmcSwingPoint[];
+  summary: SmcStructureHierarchySummary;
+} {
+  const swings: SmcSwingPoint[] = rawSwings.map((pt) => ({
+    ...pt,
+    tier: pt.type === 'HIGH' ? 'STH' : 'STL',
+  }));
+
+  const highPos: number[] = [];
+  const lowPos: number[] = [];
+  for (let i = 0; i < swings.length; i++) {
+    if (swings[i].type === 'HIGH') highPos.push(i);
+    else lowPos.push(i);
+  }
+
+  // Promote STH -> ITH when strictly higher than adjacent left & right STHs
+  const ithIndices: number[] = [];
+  for (let k = 1; k < highPos.length - 1; k++) {
+    const prev = swings[highPos[k - 1]];
+    const curr = swings[highPos[k]];
+    const next = swings[highPos[k + 1]];
+    if (curr.price > prev.price && curr.price > next.price) {
+      curr.tier = 'ITH';
+      ithIndices.push(highPos[k]);
+    }
+  }
+
+  // Promote STL -> ITL when strictly lower than adjacent left & right STLs
+  const itlIndices: number[] = [];
+  for (let k = 1; k < lowPos.length - 1; k++) {
+    const prev = swings[lowPos[k - 1]];
+    const curr = swings[lowPos[k]];
+    const next = swings[lowPos[k + 1]];
+    if (curr.price < prev.price && curr.price < next.price) {
+      curr.tier = 'ITL';
+      itlIndices.push(lowPos[k]);
+    }
+  }
+
+  // Promote ITH -> LTH when flanked by lower ITHs on both sides
+  for (let k = 1; k < ithIndices.length - 1; k++) {
+    const prev = swings[ithIndices[k - 1]];
+    const curr = swings[ithIndices[k]];
+    const next = swings[ithIndices[k + 1]];
+    if (curr.price > prev.price && curr.price > next.price) {
+      curr.tier = 'LTH';
+    }
+  }
+
+  // Promote ITL -> LTL when flanked by higher ITLs on both sides
+  for (let k = 1; k < itlIndices.length - 1; k++) {
+    const prev = swings[itlIndices[k - 1]];
+    const curr = swings[itlIndices[k]];
+    const next = swings[itlIndices[k + 1]];
+    if (curr.price < prev.price && curr.price < next.price) {
+      curr.tier = 'LTL';
+    }
+  }
+
+  const pickLatest = (tier: SmcStructureTier): SmcSwingPoint | null => {
+    for (let i = swings.length - 1; i >= 0; i--) {
+      if (swings[i].tier === tier) return swings[i];
+    }
+    return null;
+  };
+
+  const ithOrHigher = swings.filter((s) => s.tier === 'ITH' || s.tier === 'LTH');
+  const itlOrLower = swings.filter((s) => s.tier === 'ITL' || s.tier === 'LTL');
+  const lths = swings.filter((s) => s.tier === 'LTH');
+  const ltls = swings.filter((s) => s.tier === 'LTL');
+
+  const computeSeriesBias = (hSeries: SmcSwingPoint[], lSeries: SmcSwingPoint[]): SmcBias => {
+    if (hSeries.length < 2 || lSeries.length < 2) return 'RANGING';
+    const hLast = hSeries[hSeries.length - 1].price;
+    const hPrev = hSeries[hSeries.length - 2].price;
+    const lLast = lSeries[lSeries.length - 1].price;
+    const lPrev = lSeries[lSeries.length - 2].price;
+    if (hLast > hPrev && lLast > lPrev) return 'BULLISH';
+    if (hLast < hPrev && lLast < lPrev) return 'BEARISH';
+    return 'RANGING';
+  };
+
+  return {
+    swings,
+    summary: {
+      latestSth: pickLatest('STH') ?? swings.filter((s) => s.type === 'HIGH').slice(-1)[0] ?? null,
+      latestStl: pickLatest('STL') ?? swings.filter((s) => s.type === 'LOW').slice(-1)[0] ?? null,
+      latestIth: pickLatest('ITH'),
+      latestItl: pickLatest('ITL'),
+      latestLth: pickLatest('LTH'),
+      latestLtl: pickLatest('LTL'),
+      counts: {
+        sth: swings.filter((s) => s.tier === 'STH').length,
+        stl: swings.filter((s) => s.tier === 'STL').length,
+        ith: swings.filter((s) => s.tier === 'ITH').length,
+        itl: swings.filter((s) => s.tier === 'ITL').length,
+        lth: lths.length,
+        ltl: ltls.length,
+      },
+      intermediateBias: computeSeriesBias(ithOrHigher, itlOrLower),
+      macroBias: computeSeriesBias(lths, ltls),
+    },
+  };
 }
 
 export function detectStructureBreaks(
@@ -490,6 +685,378 @@ export function detectFairValueGaps(
   return gaps;
 }
 
+function trackFlippedZoneStatus(
+  candles: Candle[],
+  startAfterIndex: number,
+  direction: 'BULLISH' | 'BEARISH',
+  low: number,
+  high: number,
+): SmcFlippedZoneStatus {
+  let tested = false;
+  for (let i = startAfterIndex + 1; i < candles.length; i++) {
+    const c = candles[i];
+    if (direction === 'BULLISH') {
+      if (c.close < low) return 'INVALIDATED';
+      if (c.low <= high && c.high >= low) tested = true;
+    } else {
+      if (c.close > high) return 'INVALIDATED';
+      if (c.high >= low && c.low <= high) tested = true;
+    }
+  }
+  return tested ? 'TESTED' : 'ACTIVE';
+}
+
+export function detectBreakerAndMitigationBlocks(
+  candles: Candle[],
+  orderBlocks: SmcOrderBlock[],
+  swings: SmcSwingPoint[],
+  sweeps: SmcLiquiditySweep[],
+  avgRange: number,
+): {
+  breakerBlocks: SmcBreakerBlock[];
+  mitigationBlocks: SmcMitigationBlock[];
+} {
+  const breakerBlocks: SmcBreakerBlock[] = [];
+  const mitigationBlocks: SmcMitigationBlock[] = [];
+  const seenRangeKeys = new Set<string>();
+
+  // 1. Classify invalidated Order Blocks into Breaker (with sweep/HH-LL stop-hunt) vs Mitigation (failure swing without sweep)
+  for (const ob of orderBlocks) {
+    if (!ob.mitigated || ob.mitigatedAtIndex === undefined) continue;
+    const flipIdx = ob.mitigatedAtIndex;
+    const flipCandle = candles[flipIdx];
+    if (!flipCandle) continue;
+
+    if (ob.kind === 'BULLISH_OB') {
+      // Invalidated Bullish OB becomes Bearish supply flip
+      let legHigh = -Infinity;
+      let legHighIdx = ob.index;
+      for (let i = ob.index; i <= flipIdx; i++) {
+        if (candles[i].high > legHigh) {
+          legHigh = candles[i].high;
+          legHighIdx = i;
+        }
+      }
+      const priorHigh = swings
+        .filter((s) => s.type === 'HIGH' && s.index < ob.index)
+        .slice(-1)[0];
+      const sweptViaPool = sweeps.some(
+        (swp) => swp.side === 'BSL' && swp.index >= ob.index && swp.index <= flipIdx,
+      );
+      const sweptPriorHigh = Boolean(priorHigh && legHigh > priorHigh.price + avgRange * 0.05);
+      const isBreaker = sweptViaPool || sweptPriorHigh;
+      const status = trackFlippedZoneStatus(candles, flipIdx, 'BEARISH', ob.low, ob.high);
+      const key = `BEAR:${ob.index}`;
+      seenRangeKeys.add(key);
+
+      if (isBreaker) {
+        const sweptLevel = roundPrice(priorHigh?.price ?? legHigh, flipCandle.close);
+        breakerBlocks.push({
+          id: `BB-S-${ob.index}`,
+          kind: 'BEARISH_BREAKER',
+          index: ob.index,
+          flipIndex: flipIdx,
+          time: ob.time,
+          flipTime: flipCandle.time,
+          low: ob.low,
+          high: ob.high,
+          mid: ob.mid,
+          sweptLevel,
+          status,
+          reason: `Swept high above ${formatSmcPrice(sweptLevel, flipCandle.close)} (candle #${legHighIdx}) then closed below Bullish OB ${formatSmcPrice(ob.low, flipCandle.close)} — Bearish Breaker supply.`,
+        });
+      } else {
+        mitigationBlocks.push({
+          id: `MB-S-${ob.index}`,
+          kind: 'BEARISH_MITIGATION',
+          index: ob.index,
+          flipIndex: flipIdx,
+          time: ob.time,
+          flipTime: flipCandle.time,
+          low: ob.low,
+          high: ob.high,
+          mid: ob.mid,
+          status,
+          reason: `Failed to take prior high before breaking Bullish OB ${formatSmcPrice(ob.low, flipCandle.close)} — Bearish Mitigation Block.`,
+        });
+      }
+    } else {
+      // Invalidated Bearish OB becomes Bullish demand flip
+      let legLow = Infinity;
+      let legLowIdx = ob.index;
+      for (let i = ob.index; i <= flipIdx; i++) {
+        if (candles[i].low < legLow) {
+          legLow = candles[i].low;
+          legLowIdx = i;
+        }
+      }
+      const priorLow = swings
+        .filter((s) => s.type === 'LOW' && s.index < ob.index)
+        .slice(-1)[0];
+      const sweptViaPool = sweeps.some(
+        (swp) => swp.side === 'SSL' && swp.index >= ob.index && swp.index <= flipIdx,
+      );
+      const sweptPriorLow = Boolean(priorLow && legLow < priorLow.price - avgRange * 0.05);
+      const isBreaker = sweptViaPool || sweptPriorLow;
+      const status = trackFlippedZoneStatus(candles, flipIdx, 'BULLISH', ob.low, ob.high);
+      const key = `BULL:${ob.index}`;
+      seenRangeKeys.add(key);
+
+      if (isBreaker) {
+        const sweptLevel = roundPrice(priorLow?.price ?? legLow, flipCandle.close);
+        breakerBlocks.push({
+          id: `BB-B-${ob.index}`,
+          kind: 'BULLISH_BREAKER',
+          index: ob.index,
+          flipIndex: flipIdx,
+          time: ob.time,
+          flipTime: flipCandle.time,
+          low: ob.low,
+          high: ob.high,
+          mid: ob.mid,
+          sweptLevel,
+          status,
+          reason: `Swept low below ${formatSmcPrice(sweptLevel, flipCandle.close)} (candle #${legLowIdx}) then closed above Bearish OB ${formatSmcPrice(ob.high, flipCandle.close)} — Bullish Breaker demand.`,
+        });
+      } else {
+        mitigationBlocks.push({
+          id: `MB-B-${ob.index}`,
+          kind: 'BULLISH_MITIGATION',
+          index: ob.index,
+          flipIndex: flipIdx,
+          time: ob.time,
+          flipTime: flipCandle.time,
+          low: ob.low,
+          high: ob.high,
+          mid: ob.mid,
+          status,
+          reason: `Failed to break prior low before closing above Bearish OB ${formatSmcPrice(ob.high, flipCandle.close)} — Bullish Mitigation Block.`,
+        });
+      }
+    }
+  }
+
+  // 2. Also detect classic failure-swing Mitigation Blocks directly from swings (LH/HL without sweep broken by body close)
+  for (let i = 2; i < swings.length; i++) {
+    const sPrevSame = swings[i - 2];
+    const sPivot = swings[i - 1];
+    const sFail = swings[i];
+
+    // Bearish Failure Swing: High (sPrevSame) -> Low (sPivot) -> Lower High (sFail < sPrevSame) -> close below sPivot
+    if (sPrevSame.type === 'HIGH' && sPivot.type === 'LOW' && sFail.type === 'HIGH' && sFail.price < sPrevSame.price) {
+      let flipIdx = -1;
+      for (let k = sFail.index + 1; k < candles.length; k++) {
+        if (candles[k].close < sPivot.price - avgRange * 0.04) {
+          flipIdx = k;
+          break;
+        }
+      }
+      if (flipIdx === -1) continue;
+      // Find last bearish (down-close) candle before failure peak LH inside [sPivot.index .. sFail.index]
+      let blockIdx = sFail.index;
+      for (let cIdx = sFail.index; cIdx >= sPivot.index; cIdx--) {
+        if (candles[cIdx].close < candles[cIdx].open) {
+          blockIdx = cIdx;
+          break;
+        }
+      }
+      const key = `BEAR:${blockIdx}`;
+      if (seenRangeKeys.has(key)) continue;
+      const blk = candles[blockIdx];
+      const flipCandle = candles[flipIdx];
+      const low = roundPrice(blk.low, flipCandle.close);
+      const high = roundPrice(blk.high, flipCandle.close);
+      const alreadyTracked = mitigationBlocks.some(
+        (m) => m.kind === 'BEARISH_MITIGATION' && Math.abs(m.index - blockIdx) <= 2,
+      );
+      if (alreadyTracked) continue;
+      seenRangeKeys.add(key);
+      mitigationBlocks.push({
+        id: `MB-FS-S-${blockIdx}`,
+        kind: 'BEARISH_MITIGATION',
+        index: blockIdx,
+        flipIndex: flipIdx,
+        time: blk.time,
+        flipTime: flipCandle.time,
+        low,
+        high,
+        mid: roundPrice((low + high) / 2, flipCandle.close),
+        status: trackFlippedZoneStatus(candles, flipIdx, 'BEARISH', low, high),
+        reason: `Lower-High failure swing (${formatSmcPrice(sFail.price, flipCandle.close)} < ${formatSmcPrice(sPrevSame.price, flipCandle.close)}) followed by close below ${formatSmcPrice(sPivot.price, flipCandle.close)} — trapped longs mitigate here.`,
+      });
+    }
+
+    // Bullish Failure Swing: Low (sPrevSame) -> High (sPivot) -> Higher Low (sFail > sPrevSame) -> close above sPivot
+    if (sPrevSame.type === 'LOW' && sPivot.type === 'HIGH' && sFail.type === 'LOW' && sFail.price > sPrevSame.price) {
+      let flipIdx = -1;
+      for (let k = sFail.index + 1; k < candles.length; k++) {
+        if (candles[k].close > sPivot.price + avgRange * 0.04) {
+          flipIdx = k;
+          break;
+        }
+      }
+      if (flipIdx === -1) continue;
+      let blockIdx = sFail.index;
+      for (let cIdx = sFail.index; cIdx >= sPivot.index; cIdx--) {
+        if (candles[cIdx].close > candles[cIdx].open) {
+          blockIdx = cIdx;
+          break;
+        }
+      }
+      const key = `BULL:${blockIdx}`;
+      if (seenRangeKeys.has(key)) continue;
+      const blk = candles[blockIdx];
+      const flipCandle = candles[flipIdx];
+      const low = roundPrice(blk.low, flipCandle.close);
+      const high = roundPrice(blk.high, flipCandle.close);
+      const alreadyTracked = mitigationBlocks.some(
+        (m) => m.kind === 'BULLISH_MITIGATION' && Math.abs(m.index - blockIdx) <= 2,
+      );
+      if (alreadyTracked) continue;
+      seenRangeKeys.add(key);
+      mitigationBlocks.push({
+        id: `MB-FS-B-${blockIdx}`,
+        kind: 'BULLISH_MITIGATION',
+        index: blockIdx,
+        flipIndex: flipIdx,
+        time: blk.time,
+        flipTime: flipCandle.time,
+        low,
+        high,
+        mid: roundPrice((low + high) / 2, flipCandle.close),
+        status: trackFlippedZoneStatus(candles, flipIdx, 'BULLISH', low, high),
+        reason: `Higher-Low failure swing (${formatSmcPrice(sFail.price, flipCandle.close)} > ${formatSmcPrice(sPrevSame.price, flipCandle.close)}) followed by close above ${formatSmcPrice(sPivot.price, flipCandle.close)} — trapped shorts mitigate here.`,
+      });
+    }
+  }
+
+  return {
+    breakerBlocks: breakerBlocks.filter((b) => b.status !== 'INVALIDATED'),
+    mitigationBlocks: mitigationBlocks.filter((m) => m.status !== 'INVALIDATED'),
+  };
+}
+
+export function detectInverseFvgs(
+  candles: Candle[],
+  fvgs: SmcFairValueGap[],
+): SmcInverseFvg[] {
+  const inverseFvgs: SmcInverseFvg[] = [];
+
+  for (const gap of fvgs) {
+    // gap.index is the middle FVG candle; third FVG candle is gap.index + 1
+    const startSearch = gap.index + 2;
+    if (startSearch >= candles.length) continue;
+
+    if (gap.kind === 'BULLISH_FVG') {
+      let flipIdx = -1;
+      for (let j = startSearch; j < candles.length; j++) {
+        if (candles[j].close < gap.low) {
+          flipIdx = j;
+          break;
+        }
+      }
+      if (flipIdx === -1) continue;
+      const status = trackFlippedZoneStatus(candles, flipIdx, 'BEARISH', gap.low, gap.high);
+      if (status === 'INVALIDATED') continue;
+      inverseFvgs.push({
+        id: `IFVG-S-${gap.index}`,
+        kind: 'BEARISH_IFVG',
+        originKind: 'BULLISH_FVG',
+        index: gap.index,
+        flipIndex: flipIdx,
+        time: gap.time,
+        flipTime: candles[flipIdx].time,
+        low: gap.low,
+        high: gap.high,
+        mid: gap.mid,
+        status,
+        reason: `Bullish FVG ${formatSmcPrice(gap.low, gap.mid)}–${formatSmcPrice(gap.high, gap.mid)} was closed below on candle #${flipIdx} — flipped to Bearish IFVG resistance.`,
+      });
+    } else {
+      let flipIdx = -1;
+      for (let j = startSearch; j < candles.length; j++) {
+        if (candles[j].close > gap.high) {
+          flipIdx = j;
+          break;
+        }
+      }
+      if (flipIdx === -1) continue;
+      const status = trackFlippedZoneStatus(candles, flipIdx, 'BULLISH', gap.low, gap.high);
+      if (status === 'INVALIDATED') continue;
+      inverseFvgs.push({
+        id: `IFVG-B-${gap.index}`,
+        kind: 'BULLISH_IFVG',
+        originKind: 'BEARISH_FVG',
+        index: gap.index,
+        flipIndex: flipIdx,
+        time: gap.time,
+        flipTime: candles[flipIdx].time,
+        low: gap.low,
+        high: gap.high,
+        mid: gap.mid,
+        status,
+        reason: `Bearish FVG ${formatSmcPrice(gap.low, gap.mid)}–${formatSmcPrice(gap.high, gap.mid)} was closed above on candle #${flipIdx} — flipped to Bullish IFVG support.`,
+      });
+    }
+  }
+
+  return inverseFvgs;
+}
+
+export function detectBalancedPriceRanges(
+  candles: Candle[],
+  fvgs: SmcFairValueGap[],
+  avgRange: number,
+): SmcBalancedPriceRange[] {
+  const bullGaps = fvgs.filter((g) => g.kind === 'BULLISH_FVG');
+  const bearGaps = fvgs.filter((g) => g.kind === 'BEARISH_FVG');
+  const bprs: SmcBalancedPriceRange[] = [];
+  const minOverlap = Math.max(avgRange * 0.08, 1e-6);
+
+  for (const bull of bullGaps) {
+    for (const bear of bearGaps) {
+      if (Math.abs(bull.index - bear.index) > 35) continue;
+      const overlapLow = Math.max(bull.low, bear.low);
+      const overlapHigh = Math.min(bull.high, bear.high);
+      if (overlapHigh - overlapLow < minOverlap) continue;
+
+      const laterIdx = Math.max(bull.index, bear.index);
+      const bias: 'BULLISH' | 'BEARISH' = bull.index >= bear.index ? 'BULLISH' : 'BEARISH';
+      const refCandle = candles[Math.min(candles.length - 1, laterIdx + 1)];
+      const low = roundPrice(overlapLow, refCandle.close);
+      const high = roundPrice(overlapHigh, refCandle.close);
+      const mid = roundPrice((low + high) / 2, refCandle.close);
+      const status = trackFlippedZoneStatus(candles, laterIdx + 1, bias, low, high);
+      if (status === 'INVALIDATED') continue;
+
+      const dup = bprs.some(
+        (existing) =>
+          existing.bias === bias &&
+          Math.max(existing.low, low) < Math.min(existing.high, high) &&
+          Math.abs(existing.mid - mid) <= avgRange * 0.25,
+      );
+      if (dup) continue;
+
+      bprs.push({
+        id: `BPR-${bull.index}-${bear.index}`,
+        bias,
+        index: laterIdx,
+        time: candles[laterIdx]?.time ?? bull.time,
+        low,
+        high,
+        mid,
+        bullFvgId: bull.id,
+        bearFvgId: bear.id,
+        status,
+        reason: `${bias === 'BULLISH' ? 'Bullish' : 'Bearish'} Balanced Price Range (overlapping Bear & Bull FVGs ${formatSmcPrice(low, mid)}–${formatSmcPrice(high, mid)}) — double-imbalance institutional magnet.`,
+      });
+    }
+  }
+
+  bprs.sort((a, b) => b.index - a.index);
+  return bprs.slice(0, 6);
+}
+
 export function detectLiquidityPoolsAndSweeps(
   candles: Candle[],
   swings: SmcSwingPoint[],
@@ -692,9 +1259,24 @@ export function analyzeSmartMoney(
       confidencePct: 0,
       structureHeadline: 'Waiting for sufficient candle history',
       swings: [],
+      structureHierarchy: {
+        latestSth: null,
+        latestStl: null,
+        latestIth: null,
+        latestItl: null,
+        latestLth: null,
+        latestLtl: null,
+        counts: { sth: 0, stl: 0, ith: 0, itl: 0, lth: 0, ltl: 0 },
+        intermediateBias: 'RANGING',
+        macroBias: 'RANGING',
+      },
       structureBreaks: [],
       orderBlocks: [],
+      breakerBlocks: [],
+      mitigationBlocks: [],
       fvgs: [],
+      inverseFvgs: [],
+      bprs: [],
       liquidityPools: [],
       sweeps: [],
       dealingRange: {
@@ -745,11 +1327,21 @@ export function analyzeSmartMoney(
     candles[candles.length - 1].close,
   );
   const avgRange = detectAverageRange(candles);
-  const swings = detectSwingPoints(candles, swingLookback);
+  const rawSwings = detectSwingPoints(candles, swingLookback);
+  const { swings, summary: structureHierarchy } = classifyStructureHierarchy(rawSwings);
   const { breaks, bias } = detectStructureBreaks(candles, swings, avgRange);
   const orderBlocks = detectOrderBlocks(candles, breaks, avgRange);
   const fvgs = detectFairValueGaps(candles, avgRange);
   const { pools, sweeps } = detectLiquidityPoolsAndSweeps(candles, swings, avgRange);
+  const { breakerBlocks, mitigationBlocks } = detectBreakerAndMitigationBlocks(
+    candles,
+    orderBlocks,
+    swings,
+    sweeps,
+    avgRange,
+  );
+  const inverseFvgs = detectInverseFvgs(candles, fvgs);
+  const bprs = detectBalancedPriceRanges(candles, fvgs, avgRange);
   const dealingRange = computeDealingRange(candles, swings);
 
   const activeBullOB = orderBlocks
@@ -763,6 +1355,31 @@ export function analyzeSmartMoney(
     .sort((a, b) => Math.abs(currentPrice - a.mid) - Math.abs(currentPrice - b.mid))[0];
   const openBearFVG = fvgs
     .filter((g) => g.status !== 'FILLED' && g.kind === 'BEARISH_FVG' && g.high >= currentPrice)
+    .sort((a, b) => Math.abs(currentPrice - a.mid) - Math.abs(currentPrice - b.mid))[0];
+
+  const activeBullBreaker = breakerBlocks
+    .filter((b) => b.kind === 'BULLISH_BREAKER' && b.low <= currentPrice)
+    .sort((a, b) => Math.abs(currentPrice - a.mid) - Math.abs(currentPrice - b.mid))[0];
+  const activeBearBreaker = breakerBlocks
+    .filter((b) => b.kind === 'BEARISH_BREAKER' && b.high >= currentPrice)
+    .sort((a, b) => Math.abs(currentPrice - a.mid) - Math.abs(currentPrice - b.mid))[0];
+  const activeBullMitigation = mitigationBlocks
+    .filter((m) => m.kind === 'BULLISH_MITIGATION' && m.low <= currentPrice)
+    .sort((a, b) => Math.abs(currentPrice - a.mid) - Math.abs(currentPrice - b.mid))[0];
+  const activeBearMitigation = mitigationBlocks
+    .filter((m) => m.kind === 'BEARISH_MITIGATION' && m.high >= currentPrice)
+    .sort((a, b) => Math.abs(currentPrice - a.mid) - Math.abs(currentPrice - b.mid))[0];
+  const activeBullIfvg = inverseFvgs
+    .filter((g) => g.kind === 'BULLISH_IFVG' && g.low <= currentPrice)
+    .sort((a, b) => Math.abs(currentPrice - a.mid) - Math.abs(currentPrice - b.mid))[0];
+  const activeBearIfvg = inverseFvgs
+    .filter((g) => g.kind === 'BEARISH_IFVG' && g.high >= currentPrice)
+    .sort((a, b) => Math.abs(currentPrice - a.mid) - Math.abs(currentPrice - b.mid))[0];
+  const activeBullBpr = bprs
+    .filter((b) => b.bias === 'BULLISH' && b.low <= currentPrice)
+    .sort((a, b) => Math.abs(currentPrice - a.mid) - Math.abs(currentPrice - b.mid))[0];
+  const activeBearBpr = bprs
+    .filter((b) => b.bias === 'BEARISH' && b.high >= currentPrice)
     .sort((a, b) => Math.abs(currentPrice - a.mid) - Math.abs(currentPrice - b.mid))[0];
 
   const nearestBSL = pools
@@ -823,17 +1440,32 @@ export function analyzeSmartMoney(
   const checklist: SmcChecklistStep[] = [];
 
   if (bias === 'BULLISH') {
-    const hasPoi = Boolean(activeBullOB || openBullFVG);
-    const poiLow = activeBullOB?.low ?? openBullFVG?.low ?? dealingRange.oteLongLow;
-    const poiHigh = activeBullOB?.high ?? openBullFVG?.high ?? dealingRange.oteLongHigh;
+    const bullPoiZone =
+      activeBullBpr ??
+      activeBullBreaker ??
+      activeBullOB ??
+      openBullFVG ??
+      activeBullIfvg ??
+      activeBullMitigation;
+    const hasPoi = Boolean(bullPoiZone);
+    const poiLow = bullPoiZone?.low ?? dealingRange.oteLongLow;
+    const poiHigh = bullPoiZone?.high ?? dealingRange.oteLongHigh;
     entryLow = roundPrice(Math.min(poiLow, poiHigh), currentPrice);
     entryHigh = roundPrice(Math.max(poiLow, poiHigh), currentPrice);
     const localMid = (entryLow + entryHigh) / 2;
-    poiLabel = activeBullOB
-      ? `Bullish Order Block (${formatSmcPrice(entryLow)}–${formatSmcPrice(entryHigh)})`
-      : openBullFVG
-        ? `Bullish FVG (${formatSmcPrice(entryLow)}–${formatSmcPrice(entryHigh)})`
-        : `OTE Discount Zone (${formatSmcPrice(entryLow)}–${formatSmcPrice(entryHigh)})`;
+    poiLabel = activeBullBpr
+      ? `Bullish BPR (${formatSmcPrice(entryLow)}–${formatSmcPrice(entryHigh)})`
+      : activeBullBreaker
+        ? `Bullish Breaker Block (${formatSmcPrice(entryLow)}–${formatSmcPrice(entryHigh)})`
+        : activeBullOB
+          ? `Bullish Order Block (${formatSmcPrice(entryLow)}–${formatSmcPrice(entryHigh)})`
+          : openBullFVG
+            ? `Bullish FVG (${formatSmcPrice(entryLow)}–${formatSmcPrice(entryHigh)})`
+            : activeBullIfvg
+              ? `Bullish Inverse FVG (${formatSmcPrice(entryLow)}–${formatSmcPrice(entryHigh)})`
+              : activeBullMitigation
+                ? `Bullish Mitigation Block (${formatSmcPrice(entryLow)}–${formatSmcPrice(entryHigh)})`
+                : `OTE Discount Zone (${formatSmcPrice(entryLow)}–${formatSmcPrice(entryHigh)})`;
 
     // Place invalidation just below the active POI (not the distant range low)
     const slRaw = hasPoi
@@ -865,9 +1497,9 @@ export function analyzeSmartMoney(
 
     checklist.push(
       {
-        label: 'Market Structure',
+        label: 'Market Structure (STH/ITH/LTH)',
         status: 'MET',
-        detail: latestBreak?.description ?? 'Higher highs and higher lows intact.',
+        detail: `${latestBreak?.description ?? 'Higher highs and higher lows intact.'}${structureHierarchy.latestItl ? ` Last ITL anchored @ ${formatSmcPrice(structureHierarchy.latestItl.price, currentPrice)}.` : ''}`,
       },
       {
         label: 'Pricing Zone (Premium vs Discount)',
@@ -878,8 +1510,8 @@ export function analyzeSmartMoney(
             : `Price is at ${dealingRange.positionPct}% of range (${dealingRange.zone}) — avoid chasing highs, wait below ${formatSmcPrice(dealingRange.equilibrium)}.`,
       },
       {
-        label: 'Point of Interest (OB / FVG)',
-        status: activeBullOB || openBullFVG ? 'MET' : 'PENDING',
+        label: 'Point of Interest (OB / BB / BPR / IFVG)',
+        status: hasPoi ? 'MET' : 'PENDING',
         detail: poiLabel,
       },
       {
@@ -899,17 +1531,32 @@ export function analyzeSmartMoney(
       },
     );
   } else if (bias === 'BEARISH') {
-    const hasPoi = Boolean(activeBearOB || openBearFVG);
-    const poiLow = activeBearOB?.low ?? openBearFVG?.low ?? dealingRange.oteShortLow;
-    const poiHigh = activeBearOB?.high ?? openBearFVG?.high ?? dealingRange.oteShortHigh;
+    const bearPoiZone =
+      activeBearBpr ??
+      activeBearBreaker ??
+      activeBearOB ??
+      openBearFVG ??
+      activeBearIfvg ??
+      activeBearMitigation;
+    const hasPoi = Boolean(bearPoiZone);
+    const poiLow = bearPoiZone?.low ?? dealingRange.oteShortLow;
+    const poiHigh = bearPoiZone?.high ?? dealingRange.oteShortHigh;
     entryLow = roundPrice(Math.min(poiLow, poiHigh), currentPrice);
     entryHigh = roundPrice(Math.max(poiLow, poiHigh), currentPrice);
     const localMid = (entryLow + entryHigh) / 2;
-    poiLabel = activeBearOB
-      ? `Bearish Order Block (${formatSmcPrice(entryLow)}–${formatSmcPrice(entryHigh)})`
-      : openBearFVG
-        ? `Bearish FVG (${formatSmcPrice(entryLow)}–${formatSmcPrice(entryHigh)})`
-        : `OTE Premium Zone (${formatSmcPrice(entryLow)}–${formatSmcPrice(entryHigh)})`;
+    poiLabel = activeBearBpr
+      ? `Bearish BPR (${formatSmcPrice(entryLow)}–${formatSmcPrice(entryHigh)})`
+      : activeBearBreaker
+        ? `Bearish Breaker Block (${formatSmcPrice(entryLow)}–${formatSmcPrice(entryHigh)})`
+        : activeBearOB
+          ? `Bearish Order Block (${formatSmcPrice(entryLow)}–${formatSmcPrice(entryHigh)})`
+          : openBearFVG
+            ? `Bearish FVG (${formatSmcPrice(entryLow)}–${formatSmcPrice(entryHigh)})`
+            : activeBearIfvg
+              ? `Bearish Inverse FVG (${formatSmcPrice(entryLow)}–${formatSmcPrice(entryHigh)})`
+              : activeBearMitigation
+                ? `Bearish Mitigation Block (${formatSmcPrice(entryLow)}–${formatSmcPrice(entryHigh)})`
+                : `OTE Premium Zone (${formatSmcPrice(entryLow)}–${formatSmcPrice(entryHigh)})`;
 
     // Place invalidation just above the active POI (not the distant range high)
     const slRaw = hasPoi
@@ -941,9 +1588,9 @@ export function analyzeSmartMoney(
 
     checklist.push(
       {
-        label: 'Market Structure',
+        label: 'Market Structure (STH/ITH/LTH)',
         status: 'MET',
-        detail: latestBreak?.description ?? 'Lower highs and lower lows intact.',
+        detail: `${latestBreak?.description ?? 'Lower highs and lower lows intact.'}${structureHierarchy.latestIth ? ` Last ITH anchored @ ${formatSmcPrice(structureHierarchy.latestIth.price, currentPrice)}.` : ''}`,
       },
       {
         label: 'Pricing Zone (Premium vs Discount)',
@@ -954,8 +1601,8 @@ export function analyzeSmartMoney(
             : `Price is at ${dealingRange.positionPct}% of range (${dealingRange.zone}) — avoid selling lows, wait above ${formatSmcPrice(dealingRange.equilibrium)}.`,
       },
       {
-        label: 'Point of Interest (OB / FVG)',
-        status: activeBearOB || openBearFVG ? 'MET' : 'PENDING',
+        label: 'Point of Interest (OB / BB / BPR / IFVG)',
+        status: hasPoi ? 'MET' : 'PENDING',
         detail: poiLabel,
       },
       {
@@ -1048,18 +1695,27 @@ export function analyzeSmartMoney(
   narrativeBullets.push(
     `Dealing range is ${formatSmcPrice(dealingRange.low)} – ${formatSmcPrice(dealingRange.high)} (EQ 50% at ${formatSmcPrice(dealingRange.equilibrium)}). Price sits at ${dealingRange.positionPct}% (${dealingRange.zone}).`,
   );
-  if (bias === 'BULLISH' && (activeBullOB || openBullFVG)) {
+  if (bias === 'BULLISH' && (activeBullOB || openBullFVG || activeBullBreaker || activeBullBpr || activeBullIfvg || activeBullMitigation)) {
     narrativeBullets.push(
-      `Nearest institutional demand POI: ${poiLabel}. Smart money often retests unmitigated OB/FVG zones before targeting ${formatSmcPrice(tp2)}.`,
+      `Nearest institutional demand POI: ${poiLabel}. Smart money often retests unmitigated OB/Breaker/BPR zones before targeting ${formatSmcPrice(tp2)}.`,
     );
-  } else if (bias === 'BEARISH' && (activeBearOB || openBearFVG)) {
+  } else if (bias === 'BEARISH' && (activeBearOB || openBearFVG || activeBearBreaker || activeBearBpr || activeBearIfvg || activeBearMitigation)) {
     narrativeBullets.push(
-      `Nearest institutional supply POI: ${poiLabel}. Smart money often reloads shorts inside unmitigated OB/FVG zones before targeting ${formatSmcPrice(tp2)}.`,
+      `Nearest institutional supply POI: ${poiLabel}. Smart money often reloads shorts inside unmitigated OB/Breaker/BPR zones before targeting ${formatSmcPrice(tp2)}.`,
     );
   } else if (nearestBSL || nearestSSL) {
     narrativeBullets.push(
       `Major resting liquidity targets: ${nearestBSL ? `BSL above ${formatSmcPrice(nearestBSL.price)}` : ''}${nearestBSL && nearestSSL ? ' · ' : ''}${nearestSSL ? `SSL below ${formatSmcPrice(nearestSSL.price)}` : ''}.`,
     );
+  }
+
+  if (structureHierarchy.latestIth || structureHierarchy.latestItl || structureHierarchy.latestLth || structureHierarchy.latestLtl) {
+    const parts: string[] = [];
+    if (structureHierarchy.latestLth) parts.push(`LTH ${formatSmcPrice(structureHierarchy.latestLth.price, currentPrice)}`);
+    if (structureHierarchy.latestLtl) parts.push(`LTL ${formatSmcPrice(structureHierarchy.latestLtl.price, currentPrice)}`);
+    if (structureHierarchy.latestIth) parts.push(`ITH ${formatSmcPrice(structureHierarchy.latestIth.price, currentPrice)}`);
+    if (structureHierarchy.latestItl) parts.push(`ITL ${formatSmcPrice(structureHierarchy.latestItl.price, currentPrice)}`);
+    narrativeBullets.push(`Multi-tier structure anchors: ${parts.join(' · ')}.`);
   }
 
   const narrativeSummary =
@@ -1099,6 +1755,54 @@ export function analyzeSmartMoney(
       index: b.breakIndex,
     });
   }
+  for (const bb of breakerBlocks.slice(-3)) {
+    events.push({
+      id: bb.id,
+      kind: 'BREAKER',
+      direction: bb.kind === 'BULLISH_BREAKER' ? 'BULLISH' : 'BEARISH',
+      title: bb.kind === 'BULLISH_BREAKER' ? 'Bullish Breaker Block' : 'Bearish Breaker Block',
+      detail: bb.reason,
+      price: bb.mid,
+      time: bb.flipTime,
+      index: bb.flipIndex,
+    });
+  }
+  for (const mb of mitigationBlocks.slice(-3)) {
+    events.push({
+      id: mb.id,
+      kind: 'MITIGATION',
+      direction: mb.kind === 'BULLISH_MITIGATION' ? 'BULLISH' : 'BEARISH',
+      title: mb.kind === 'BULLISH_MITIGATION' ? 'Bullish Mitigation Block' : 'Bearish Mitigation Block',
+      detail: mb.reason,
+      price: mb.mid,
+      time: mb.flipTime,
+      index: mb.flipIndex,
+    });
+  }
+  for (const bpr of bprs.slice(0, 3)) {
+    events.push({
+      id: bpr.id,
+      kind: 'BPR',
+      direction: bpr.bias,
+      title: `${bpr.bias === 'BULLISH' ? 'Bullish' : 'Bearish'} Balanced Price Range (BPR)`,
+      detail: bpr.reason,
+      price: bpr.mid,
+      time: bpr.time,
+      index: bpr.index,
+    });
+  }
+  for (const ifvg of inverseFvgs.slice(-3)) {
+    events.push({
+      id: ifvg.id,
+      kind: 'IFVG',
+      direction: ifvg.kind === 'BULLISH_IFVG' ? 'BULLISH' : 'BEARISH',
+      title: ifvg.kind === 'BULLISH_IFVG' ? 'Bullish Inverse FVG' : 'Bearish Inverse FVG',
+      detail: ifvg.reason,
+      price: ifvg.mid,
+      time: ifvg.flipTime,
+      index: ifvg.flipIndex,
+    });
+  }
   for (const ob of orderBlocks.filter((o) => !o.mitigated).slice(-3)) {
     events.push({
       id: ob.id,
@@ -1134,13 +1838,18 @@ export function analyzeSmartMoney(
     confidencePct: confidence,
     structureHeadline,
     swings,
+    structureHierarchy,
     structureBreaks: breaks.slice(-8),
     orderBlocks: orderBlocks.slice(-8),
+    breakerBlocks: breakerBlocks.slice(-6),
+    mitigationBlocks: mitigationBlocks.slice(-6),
     fvgs: fvgs.filter((g) => g.status !== 'FILLED').slice(-8),
+    inverseFvgs: inverseFvgs.slice(-6),
+    bprs: bprs.slice(0, 6),
     liquidityPools: pools,
     sweeps,
     dealingRange,
-    recentEvents: events.slice(0, 10),
+    recentEvents: events.slice(0, 12),
     narrativeHeadline,
     narrativeSummary,
     narrativeBullets,

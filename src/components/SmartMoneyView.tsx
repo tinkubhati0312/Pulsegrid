@@ -8,7 +8,9 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
+  Monitor,
   RefreshCw,
+  Smartphone,
 } from 'lucide-react';
 import type {
   Candle,
@@ -104,6 +106,31 @@ const SMC_GLOSSARY = [
       'A quick wick above equal highs (Buy-Side Liquidity) or below equal lows (Sell-Side Liquidity) that triggers retail stop-losses and closes back inside.',
   },
   {
+    term: 'Breaker Block (BB)',
+    meaning:
+      'An Order Block that failed after sweeping a prior swing high or low and was closed through. Its polarity flips: a broken Bullish OB turns Bearish Breaker supply.',
+  },
+  {
+    term: 'Mitigation Block (MB)',
+    meaning:
+      'A failure-swing Order Block broken without a prior liquidity sweep (Lower High or Higher Low failure). Trapped participants exit on the retest before trend continuation.',
+  },
+  {
+    term: 'Balanced Price Range (BPR)',
+    meaning:
+      'The overlapping price band where a Bearish FVG and an opposing Bullish FVG intersect. Represents double institutional rebalancing and high-probability reaction.',
+  },
+  {
+    term: 'Inverse FVG (IFVG)',
+    meaning:
+      'A Fair Value Gap cleanly closed through by a candle body. A violated Bullish FVG flips into Bearish IFVG resistance; a violated Bearish FVG flips into Bullish IFVG support.',
+  },
+  {
+    term: 'STL/STH · ITL/ITH · LTL/LTH',
+    meaning:
+      'Three-tier ICT swing hierarchy: Short-Term pivots form first; an STH flanked by lower STHs promotes to ITH; an ITH flanked by lower ITHs becomes a macro LTH (and symmetrically for lows).',
+  },
+  {
     term: 'Premium / Discount & OTE',
     meaning:
       'Above 50% of the dealing range is Premium (favored for selling). Below 50% is Discount (favored for buying). OTE is the 61.8%–78.6% retracement sweet spot.',
@@ -115,6 +142,8 @@ interface SmartMoneyViewProps {
   xauData: XauUsdResponse | null;
   cryptoData: CryptoDeskResponse | null;
   isDark: boolean;
+  phoneView?: boolean;
+  onTogglePhoneView?: () => void;
   onOpenAlertModal: (symbol: string, targetPrice?: number) => void;
   onOpenChart: (tvSymbol: string) => void;
 }
@@ -177,6 +206,8 @@ export function SmartMoneyView({
   xauData,
   cryptoData,
   isDark,
+  phoneView = false,
+  onTogglePhoneView,
   onOpenAlertModal,
   onOpenChart,
 }: SmartMoneyViewProps) {
@@ -276,7 +307,7 @@ export function SmartMoneyView({
     [candles, displayLabel, timeframe, domBuyPct],
   );
 
-  // Build Active Zones Ledger rows (OBs + Open FVGs + Unswept Pools)
+  // Build Active Zones Ledger rows (BPR + Breaker + Mitigation + IFVG + OBs + Open FVGs + Unswept Pools)
   const zoneRows = useMemo(() => {
     const px = report.currentPrice || 1;
     const rows: Array<{
@@ -289,6 +320,54 @@ export function SmartMoneyView({
       status: string;
     }> = [];
 
+    for (const bpr of report.bprs.slice(0, 4)) {
+      const dist = ((bpr.mid - px) / px) * 100;
+      rows.push({
+        id: bpr.id,
+        type: bpr.bias === 'BULLISH' ? 'Bullish BPR' : 'Bearish BPR',
+        side: bpr.bias,
+        rangeText: `${formatSmcPrice(bpr.low, px)} – ${formatSmcPrice(bpr.high, px)}`,
+        mid: bpr.mid,
+        distancePct: dist,
+        status: bpr.status === 'ACTIVE' ? 'Unbalanced Double FVG' : 'Tested BPR',
+      });
+    }
+    for (const bb of report.breakerBlocks.slice(-4).reverse()) {
+      const dist = ((bb.mid - px) / px) * 100;
+      rows.push({
+        id: bb.id,
+        type: bb.kind === 'BULLISH_BREAKER' ? 'Bullish Breaker' : 'Bearish Breaker',
+        side: bb.kind === 'BULLISH_BREAKER' ? 'BULLISH' : 'BEARISH',
+        rangeText: `${formatSmcPrice(bb.low, px)} – ${formatSmcPrice(bb.high, px)}`,
+        mid: bb.mid,
+        distancePct: dist,
+        status: bb.status === 'ACTIVE' ? 'Active Flip' : 'Retested',
+      });
+    }
+    for (const mb of report.mitigationBlocks.slice(-4).reverse()) {
+      const dist = ((mb.mid - px) / px) * 100;
+      rows.push({
+        id: mb.id,
+        type: mb.kind === 'BULLISH_MITIGATION' ? 'Bullish Mitigation' : 'Bearish Mitigation',
+        side: mb.kind === 'BULLISH_MITIGATION' ? 'BULLISH' : 'BEARISH',
+        rangeText: `${formatSmcPrice(mb.low, px)} – ${formatSmcPrice(mb.high, px)}`,
+        mid: mb.mid,
+        distancePct: dist,
+        status: mb.status === 'ACTIVE' ? 'Failure Swing Flip' : 'Retested',
+      });
+    }
+    for (const ifvg of report.inverseFvgs.slice(-4).reverse()) {
+      const dist = ((ifvg.mid - px) / px) * 100;
+      rows.push({
+        id: ifvg.id,
+        type: ifvg.kind === 'BULLISH_IFVG' ? 'Bullish IFVG' : 'Bearish IFVG',
+        side: ifvg.kind === 'BULLISH_IFVG' ? 'BULLISH' : 'BEARISH',
+        rangeText: `${formatSmcPrice(ifvg.low, px)} – ${formatSmcPrice(ifvg.high, px)}`,
+        mid: ifvg.mid,
+        distancePct: dist,
+        status: ifvg.status === 'ACTIVE' ? 'Inverted Gap' : 'Tested IFVG',
+      });
+    }
     for (const ob of report.orderBlocks.filter((o) => !o.mitigated).slice(-4).reverse()) {
       const dist = ((ob.mid - px) / px) * 100;
       rows.push({
@@ -570,6 +649,118 @@ export function SmartMoneyView({
             </div>
           </section>
 
+          {/* Market Structure Hierarchy (STL/STH · ITL/ITH · LTL/LTH) & Advanced Zones Summary */}
+          <section
+            aria-label="Advanced Market Structure Hierarchy"
+            className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] p-3.5 space-y-2.5"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-semibold text-slate-900 dark:text-white">
+                ICT Market Structure Hierarchy (STL/STH · ITL/ITH · LTL/LTH)
+              </div>
+              <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono-num text-slate-500 dark:text-slate-400">
+                <span>
+                  Intermediate:{' '}
+                  <strong
+                    className={
+                      report.structureHierarchy.intermediateBias === 'BULLISH'
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : report.structureHierarchy.intermediateBias === 'BEARISH'
+                          ? 'text-rose-600 dark:text-rose-400'
+                          : 'text-amber-600 dark:text-amber-400'
+                    }
+                  >
+                    {report.structureHierarchy.intermediateBias}
+                  </strong>
+                </span>
+                <span>
+                  Macro (LTL/LTH):{' '}
+                  <strong
+                    className={
+                      report.structureHierarchy.macroBias === 'BULLISH'
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : report.structureHierarchy.macroBias === 'BEARISH'
+                          ? 'text-rose-600 dark:text-rose-400'
+                          : 'text-amber-600 dark:text-amber-400'
+                    }
+                  >
+                    {report.structureHierarchy.macroBias}
+                  </strong>
+                </span>
+                <span>
+                  Zones: {report.breakerBlocks.length} BB · {report.mitigationBlocks.length} MB · {report.bprs.length} BPR · {report.inverseFvgs.length} IFVG
+                </span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-xs">
+              {[
+                {
+                  code: 'STH',
+                  title: 'Short-Term High',
+                  pt: report.structureHierarchy.latestSth,
+                  count: report.structureHierarchy.counts.sth,
+                  cls: 'text-rose-600 dark:text-rose-400',
+                },
+                {
+                  code: 'STL',
+                  title: 'Short-Term Low',
+                  pt: report.structureHierarchy.latestStl,
+                  count: report.structureHierarchy.counts.stl,
+                  cls: 'text-emerald-600 dark:text-emerald-400',
+                },
+                {
+                  code: 'ITH',
+                  title: 'Interm.-Term High',
+                  pt: report.structureHierarchy.latestIth,
+                  count: report.structureHierarchy.counts.ith,
+                  cls: 'text-sky-600 dark:text-sky-400',
+                },
+                {
+                  code: 'ITL',
+                  title: 'Interm.-Term Low',
+                  pt: report.structureHierarchy.latestItl,
+                  count: report.structureHierarchy.counts.itl,
+                  cls: 'text-sky-600 dark:text-sky-400',
+                },
+                {
+                  code: 'LTH',
+                  title: 'Long-Term High',
+                  pt: report.structureHierarchy.latestLth,
+                  count: report.structureHierarchy.counts.lth,
+                  cls: 'text-amber-600 dark:text-amber-400',
+                },
+                {
+                  code: 'LTL',
+                  title: 'Long-Term Low',
+                  pt: report.structureHierarchy.latestLtl,
+                  count: report.structureHierarchy.counts.ltl,
+                  cls: 'text-amber-600 dark:text-amber-400',
+                },
+              ].map((tier) => (
+                <div
+                  key={tier.code}
+                  className="px-2.5 py-2 rounded-md border border-slate-100 dark:border-slate-800/90 bg-slate-50/70 dark:bg-slate-900/50"
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <span className={`font-mono-num text-[11px] font-bold ${tier.cls}`}>
+                      {tier.code}
+                    </span>
+                    <span className="font-mono-num text-[10px] text-slate-400">
+                      {tier.count}x
+                    </span>
+                  </div>
+                  <div className="mt-0.5 font-mono-num font-semibold text-slate-900 dark:text-slate-100">
+                    {tier.pt ? formatSmcPrice(tier.pt.price, report.currentPrice) : '—'}
+                  </div>
+                  <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                    {tier.title}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+
           {/* Interactive Structure & Liquidity Chart */}
           <SmcStructureChart candles={candles} report={report} isDark={isDark} />
 
@@ -675,9 +866,31 @@ export function SmartMoneyView({
                     Actionable execution blueprint &amp; confirmation checklist
                   </p>
                 </div>
-                <span className={`text-[11px] font-semibold px-2 py-0.5 rounded border ${vTone.border} ${vTone.bg} ${vTone.text} whitespace-nowrap`}>
-                  {report.bias}
-                </span>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {onTogglePhoneView && (
+                    <button
+                      type="button"
+                      onClick={onTogglePhoneView}
+                      aria-pressed={phoneView}
+                      title="Switch Entry layout between Chrome Phone View and Desktop View"
+                      className={`inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium border transition-colors touch-manipulation ${
+                        phoneView
+                          ? 'border-blue-500/60 bg-blue-500/15 text-blue-700 dark:text-blue-300'
+                          : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-slate-400'
+                      }`}
+                    >
+                      {phoneView ? (
+                        <Monitor className="w-3 h-3" aria-hidden="true" />
+                      ) : (
+                        <Smartphone className="w-3 h-3" aria-hidden="true" />
+                      )}
+                      {phoneView ? 'Desktop' : 'Phone'}
+                    </button>
+                  )}
+                  <span className={`text-[11px] font-semibold px-2 py-0.5 rounded border ${vTone.border} ${vTone.bg} ${vTone.text} whitespace-nowrap`}>
+                    {report.bias}
+                  </span>
+                </div>
               </div>
 
               <div className="p-4 space-y-4">
@@ -811,7 +1024,53 @@ export function SmartMoneyView({
 
             {zoneRows.length === 0 ? (
               <div className="p-6 text-center text-xs text-slate-500 dark:text-slate-400">
-                No unmitigated Order Blocks, Open FVGs, or resting Liquidity Pools detected on this window.
+                No unmitigated Order Blocks, Breaker/Mitigation Blocks, BPR/IFVG, or resting Liquidity Pools detected on this window.
+              </div>
+            ) : phoneView ? (
+              <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                {zoneRows.map((row) => (
+                  <div key={row.id} className="p-3.5 space-y-1.5 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className={`font-semibold ${
+                          row.side === 'BULLISH'
+                            ? 'text-emerald-700 dark:text-emerald-400'
+                            : row.side === 'BEARISH'
+                              ? 'text-rose-700 dark:text-rose-400'
+                              : 'text-amber-700 dark:text-amber-400'
+                        }`}
+                      >
+                        {row.type}
+                      </span>
+                      <span
+                        className={`font-mono-num font-semibold ${
+                          row.distancePct >= 0
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : 'text-rose-600 dark:text-rose-400'
+                        }`}
+                      >
+                        {row.distancePct >= 0 ? '+' : ''}
+                        {row.distancePct.toFixed(2)}%
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono-num font-medium text-slate-900 dark:text-slate-100">
+                        {row.rangeText}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => onOpenAlertModal(alertSymbol, row.mid)}
+                        className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-200 dark:border-slate-700 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:border-blue-500/60"
+                      >
+                        <BellPlus className="w-3.5 h-3.5" />
+                        Alert
+                      </button>
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {row.status}
+                    </div>
+                  </div>
+                ))}
               </div>
             ) : (
               <div className="overflow-x-auto">

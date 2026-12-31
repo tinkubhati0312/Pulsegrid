@@ -3,9 +3,13 @@ import assert from 'node:assert/strict';
 import type { Candle } from '../types/market';
 import {
   analyzeSmartMoney,
+  classifyStructureHierarchy,
   computeDealingRange,
   detectAverageRange,
+  detectBalancedPriceRanges,
+  detectBreakerAndMitigationBlocks,
   detectFairValueGaps,
+  detectInverseFvgs,
   detectLiquidityPoolsAndSweeps,
   detectOrderBlocks,
   detectStructureBreaks,
@@ -256,5 +260,146 @@ describe('smcAnalytics', () => {
         bear.tradePlan.entryMid < bear.tradePlan.stopLoss,
       `Expected bearish TP2 < TP1 < Entry < SL, got TP2=${bear.tradePlan.tp2} TP1=${bear.tradePlan.tp1} Entry=${bear.tradePlan.entryMid} SL=${bear.tradePlan.stopLoss}`,
     );
+  });
+
+  it('promotes STH/STL -> ITH/ITL -> LTH/LTL market structure hierarchy accurately', () => {
+    const rawSwings = [
+      { index: 2, time: BASE_TIME + 200, price: 110, type: 'HIGH' as const, label: 'HH' as const },
+      { index: 5, time: BASE_TIME + 500, price: 102, type: 'LOW' as const, label: 'HL' as const },
+      { index: 8, time: BASE_TIME + 800, price: 115, type: 'HIGH' as const, label: 'HH' as const }, // ITH #1
+      { index: 11, time: BASE_TIME + 1100, price: 98, type: 'LOW' as const, label: 'LL' as const }, // ITL #1
+      { index: 14, time: BASE_TIME + 1400, price: 112, type: 'HIGH' as const, label: 'LH' as const },
+      { index: 17, time: BASE_TIME + 1700, price: 103, type: 'LOW' as const, label: 'HL' as const },
+      { index: 20, time: BASE_TIME + 2000, price: 125, type: 'HIGH' as const, label: 'HH' as const }, // ITH #2 -> flanked -> LTH!
+      { index: 23, time: BASE_TIME + 2300, price: 95, type: 'LOW' as const, label: 'LL' as const }, // ITL #2 -> flanked -> LTL!
+      { index: 26, time: BASE_TIME + 2600, price: 114, type: 'HIGH' as const, label: 'LH' as const },
+      { index: 29, time: BASE_TIME + 2900, price: 104, type: 'LOW' as const, label: 'HL' as const },
+      { index: 32, time: BASE_TIME + 3200, price: 119, type: 'HIGH' as const, label: 'HH' as const }, // ITH #3
+      { index: 35, time: BASE_TIME + 3500, price: 97, type: 'LOW' as const, label: 'LL' as const }, // ITL #3
+      { index: 38, time: BASE_TIME + 3800, price: 113, type: 'HIGH' as const, label: 'LH' as const },
+      { index: 41, time: BASE_TIME + 4100, price: 101, type: 'LOW' as const, label: 'HL' as const },
+    ];
+    const { swings, summary } = classifyStructureHierarchy(rawSwings);
+
+    assert.equal(swings.find((s) => s.index === 8)?.tier, 'ITH');
+    assert.equal(swings.find((s) => s.index === 20)?.tier, 'LTH');
+    assert.equal(swings.find((s) => s.index === 32)?.tier, 'ITH');
+    assert.equal(swings.find((s) => s.index === 11)?.tier, 'ITL');
+    assert.equal(swings.find((s) => s.index === 23)?.tier, 'LTL');
+    assert.equal(swings.find((s) => s.index === 35)?.tier, 'ITL');
+    assert.equal(summary.latestLth?.price, 125);
+    assert.equal(summary.latestLtl?.price, 95);
+    assert.ok(summary.counts.sth >= 3 && summary.counts.ith >= 2 && summary.counts.lth === 1);
+  });
+
+  it('detects a Bearish Breaker Block when a Bullish OB sweeps a prior high then breaks down', () => {
+    // Swing high 110 -> pullback 104 -> Bullish OB at idx 8 (105..106.5) breaks to HH 113 (sweeping 110) -> then reverses and closes below 104
+    const pts: Array<[number, number, number, number]> = [
+      [104, 105, 103, 104.5],
+      [104.5, 108, 104, 107.5],
+      [107.5, 110.2, 107, 109.5], // swing high ~110.2
+      [109.5, 109.8, 106.5, 107.0],
+      [107.0, 107.3, 104.2, 104.8], // swing low ~104.2
+      [104.8, 106.2, 104.5, 106.0],
+      [106.0, 107.5, 105.5, 107.0],
+      [107.0, 107.2, 105.4, 105.8], // bearish OB candle before break above 110.2
+      [105.8, 111.5, 105.6, 111.0], // BOS up above 110.2 -> creates Bullish OB on idx 7 (105.4..107.2)
+      [111.0, 113.4, 110.4, 112.6], // sweeps prior high cleanly
+      [112.6, 112.8, 109.0, 109.4],
+      [109.4, 109.6, 104.5, 104.6], // closes cleanly below Bullish OB low 105.4 -> Bearish Breaker!
+      [104.6, 105.2, 102.0, 102.8],
+      [102.8, 104.2, 102.2, 103.5],
+      [103.5, 105.0, 103.0, 104.2],
+      [104.2, 104.8, 102.6, 103.0],
+    ];
+    const candles = makeCandles(pts);
+    const avgRange = detectAverageRange(candles);
+    const swings = detectSwingPoints(candles, 2);
+    const { breaks } = detectStructureBreaks(candles, swings, avgRange);
+    const obs = detectOrderBlocks(candles, breaks, avgRange);
+    const { sweeps } = detectLiquidityPoolsAndSweeps(candles, swings, avgRange);
+    const { breakerBlocks } = detectBreakerAndMitigationBlocks(candles, obs, swings, sweeps, avgRange);
+
+    assert.ok(
+      breakerBlocks.some((b) => b.kind === 'BEARISH_BREAKER'),
+      'should detect Bearish Breaker Block from swept Bullish OB closed through',
+    );
+  });
+
+  it('detects a Bearish Mitigation Block on a Lower-High failure swing without sweep', () => {
+    const pts: Array<[number, number, number, number]> = [
+      [105, 106, 104, 105.5],
+      [105.5, 110, 105, 109.2],
+      [109.2, 115.0, 109.0, 114.2], // Major High = 115.0 (idx 2)
+      [114.2, 114.4, 110.2, 110.8],
+      [110.8, 111.0, 107.0, 107.5], // Intervening Swing Low = 107.0 (idx 4)
+      [107.5, 109.5, 107.2, 109.0],
+      [109.0, 110.2, 108.4, 108.8], // bearish candle before LH peak
+      [108.8, 112.4, 108.6, 112.0], // Lower High = 112.4 (< 115.0 -> NO sweep!)
+      [112.0, 112.1, 108.5, 108.9],
+      [108.9, 109.2, 105.5, 105.8], // Breaks cleanly below 107.0 -> Bearish Mitigation Block!
+      [105.8, 106.2, 103.5, 104.2],
+      [104.2, 105.5, 103.8, 105.0],
+      [105.0, 106.4, 104.6, 105.4],
+      [105.4, 106.0, 103.2, 103.8],
+      [103.8, 104.5, 102.0, 102.6],
+    ];
+    const candles = makeCandles(pts);
+    const avgRange = detectAverageRange(candles);
+    const swings = detectSwingPoints(candles, 2);
+    const { breaks } = detectStructureBreaks(candles, swings, avgRange);
+    const obs = detectOrderBlocks(candles, breaks, avgRange);
+    const { sweeps } = detectLiquidityPoolsAndSweeps(candles, swings, avgRange);
+    const { mitigationBlocks } = detectBreakerAndMitigationBlocks(candles, obs, swings, sweeps, avgRange);
+
+    assert.ok(
+      mitigationBlocks.some((m) => m.kind === 'BEARISH_MITIGATION'),
+      'should detect Bearish Mitigation Block on Lower-High breakdown without sweep',
+    );
+  });
+
+  it('detects Inverse FVG (IFVG) and Balanced Price Range (BPR) on opposing FVGs', () => {
+    // Drop leaves Bearish FVG between c[2].low (114) and c[4].high (110.5) => [110.5 .. 114.0]
+    // Then aggressive bullish displacement jumps back through [110.5 .. 114.0], leaving Bullish FVG [111.0 .. 115.2]
+    // Overlap [111.0 .. 114.0] = Bullish BPR, AND closing above 114.0 turns the Bearish FVG into a Bullish IFVG!
+    const pts: Array<[number, number, number, number]> = [
+      [115, 116, 114.5, 115.2],
+      [115.2, 115.8, 114.2, 114.6],
+      [114.6, 115.0, 114.0, 114.2], // c1 low = 114.0
+      [114.2, 114.3, 109.8, 110.2], // big drop candle
+      [110.2, 110.5, 108.0, 108.4], // c3 high = 110.5 -> Bearish FVG [110.5 .. 114.0]
+      [108.4, 109.5, 108.2, 109.0],
+      [109.0, 111.0, 108.8, 110.8], // Bull c1 high = 111.0
+      [110.8, 115.6, 110.6, 115.2], // Impulse closes > 114.0 -> turns Bearish FVG into Bullish IFVG!
+      [115.2, 117.0, 115.0, 116.5], // Bull c3 low = 115.0 -> Bullish FVG [111.0 .. 115.0] overlaps Bearish FVG [110.5 .. 114.0] => BPR [111.0 .. 114.0]
+      [116.5, 116.8, 115.1, 115.5],
+      [115.5, 116.2, 114.6, 115.8],
+      [115.8, 117.4, 115.4, 117.0],
+      [117.0, 118.2, 116.2, 117.8],
+      [117.8, 118.5, 116.8, 118.0],
+      [118.0, 119.0, 117.2, 118.4],
+      [118.4, 119.4, 117.6, 118.8],
+    ];
+    const candles = makeCandles(pts);
+    const avgRange = detectAverageRange(candles);
+    const fvgs = detectFairValueGaps(candles, avgRange);
+    const inverseFvgs = detectInverseFvgs(candles, fvgs);
+    const bprs = detectBalancedPriceRanges(candles, fvgs, avgRange);
+    const report = analyzeSmartMoney(candles, {
+      symbol: 'XAUUSD',
+      timeframe: '15m',
+      swingLookback: 2,
+    });
+
+    assert.ok(
+      inverseFvgs.some((g) => g.kind === 'BULLISH_IFVG'),
+      'should invert Bearish FVG into Bullish IFVG once closed above',
+    );
+    assert.ok(
+      bprs.some((b) => b.bias === 'BULLISH' && b.low >= 111.0 && b.high <= 114.0),
+      'should detect overlapping Bullish BPR between [111.0 .. 114.0]',
+    );
+    assert.ok(report.inverseFvgs.length >= 1);
+    assert.ok(report.bprs.length >= 1);
   });
 });

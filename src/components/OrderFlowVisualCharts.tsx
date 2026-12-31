@@ -27,7 +27,7 @@ export function OrderFlowVisualCharts({
     const w = 680;
     const h = 235;
     const padL = 56;
-    const padR = 56;
+    const padR = 66;
     const padT = 18;
     const padB = 26;
     const splitY = 148;
@@ -320,20 +320,24 @@ export function OrderFlowVisualCharts({
         </div>
       </section>
 
-      {/* RIGHT: Live 20-Level Order Book Liquidity Walls */}
+      {/* RIGHT: Live 20-Level Order Book Liquidity Walls (or FX Spot Multi-LP Quote Ladder) */}
       <section className="lg:col-span-5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] overflow-hidden flex flex-col">
         <div className="px-4 py-3 border-b border-slate-200/80 dark:border-slate-800/80 flex items-center justify-between gap-2">
           <div>
             <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
-              Live Order Book Depth (DOM)
+              {orderBook?.bookKind === 'fx_lp_bbo'
+                ? 'FX Spot LP Quote Ladder (Swissquote)'
+                : 'Live Order Book Depth (DOM)'}
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Top resting Bid vs Ask liquidity &amp; spread walls
+              {orderBook?.bookKind === 'fx_lp_bbo'
+                ? 'Live Bid / Ask tiers across Swissquote FX servers'
+                : 'Top resting Bid vs Ask liquidity & spread walls'}
             </p>
           </div>
           {report.bookMetrics && (
             <span className="font-mono-num text-[11px] font-semibold text-slate-600 dark:text-slate-300 whitespace-nowrap">
-              Spread {formatExactFlowPrice(report.bookMetrics.spread)}
+              Spread ${formatExactFlowPrice(report.bookMetrics.spread)}
             </span>
           )}
         </div>
@@ -349,10 +353,12 @@ export function OrderFlowVisualCharts({
               <div className="space-y-1">
                 <div className="flex items-center justify-between text-[11px] font-mono-num">
                   <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
-                    Bids {report.bookMetrics?.buyPressurePct.toFixed(1)}% ({formatFlowVolume(report.bookMetrics?.bidTotal ?? 0)})
+                    Bids {report.bookMetrics?.buyPressurePct.toFixed(1)}% ({formatFlowVolume(report.bookMetrics?.bidTotal ?? 0)}
+                    {orderBook?.sizeUnit ? ` ${orderBook.sizeUnit}` : ''})
                   </span>
                   <span className="text-rose-600 dark:text-rose-400 font-semibold">
-                    Asks {(100 - (report.bookMetrics?.buyPressurePct ?? 50)).toFixed(1)}% ({formatFlowVolume(report.bookMetrics?.askTotal ?? 0)})
+                    Asks {(100 - (report.bookMetrics?.buyPressurePct ?? 50)).toFixed(1)}% ({formatFlowVolume(report.bookMetrics?.askTotal ?? 0)}
+                    {orderBook?.sizeUnit ? ` ${orderBook.sizeUnit}` : ''})
                   </span>
                 </div>
                 <div className="h-2 rounded-full bg-rose-500/35 overflow-hidden">
@@ -368,23 +374,26 @@ export function OrderFlowVisualCharts({
                 {/* Bids */}
                 <div className="space-y-0.5">
                   <div className="flex justify-between text-[10px] font-sans font-medium text-slate-500 dark:text-slate-400 pb-1 border-b border-slate-100 dark:border-slate-800/70">
-                    <span>Size</span>
+                    <span>{orderBook?.bookKind === 'fx_lp_bbo' ? 'LP Tier' : 'Size'}</span>
                     <span>Bid</span>
                   </div>
                   {depthData.bids.map((b) => {
                     const pct = Math.min(100, (b.size / depthData.maxSize) * 100);
                     const isWall = report.bookMetrics?.topBidWall?.price === b.price;
                     return (
-                      <div key={`b-${b.price}`} className="relative flex justify-between py-0.5 px-1 rounded-sm overflow-hidden">
+                      <div key={`b-${b.price}`} className="relative flex justify-between gap-1 py-0.5 px-1 rounded-sm overflow-hidden">
                         <span
                           className="absolute inset-y-0 right-0 bg-emerald-500/20"
                           style={{ width: `${pct}%` }}
                           aria-hidden="true"
                         />
-                        <span className={`relative ${isWall ? 'font-bold text-emerald-700 dark:text-emerald-300' : 'text-slate-600 dark:text-slate-300'}`}>
-                          {formatFlowVolume(b.size)}
+                        <span
+                          className={`relative truncate max-w-[96px] ${isWall ? 'font-bold text-emerald-700 dark:text-emerald-300' : 'text-slate-600 dark:text-slate-300'}`}
+                          title={b.lpLabel ?? undefined}
+                        >
+                          {b.lpLabel ? b.lpLabel : formatFlowVolume(b.size)}
                         </span>
-                        <span className="relative font-semibold text-emerald-600 dark:text-emerald-400">
+                        <span className="relative font-semibold text-emerald-600 dark:text-emerald-400 shrink-0">
                           {formatExactFlowPrice(b.price)}
                         </span>
                       </div>
@@ -396,23 +405,26 @@ export function OrderFlowVisualCharts({
                 <div className="space-y-0.5">
                   <div className="flex justify-between text-[10px] font-sans font-medium text-slate-500 dark:text-slate-400 pb-1 border-b border-slate-100 dark:border-slate-800/70">
                     <span>Ask</span>
-                    <span>Size</span>
+                    <span>{orderBook?.bookKind === 'fx_lp_bbo' ? 'LP Tier' : 'Size'}</span>
                   </div>
                   {depthData.asks.map((a) => {
                     const pct = Math.min(100, (a.size / depthData.maxSize) * 100);
                     const isWall = report.bookMetrics?.topAskWall?.price === a.price;
                     return (
-                      <div key={`a-${a.price}`} className="relative flex justify-between py-0.5 px-1 rounded-sm overflow-hidden">
+                      <div key={`a-${a.price}`} className="relative flex justify-between gap-1 py-0.5 px-1 rounded-sm overflow-hidden">
                         <span
                           className="absolute inset-y-0 left-0 bg-rose-500/20"
                           style={{ width: `${pct}%` }}
                           aria-hidden="true"
                         />
-                        <span className="relative font-semibold text-rose-600 dark:text-rose-400">
+                        <span className="relative font-semibold text-rose-600 dark:text-rose-400 shrink-0">
                           {formatExactFlowPrice(a.price)}
                         </span>
-                        <span className={`relative ${isWall ? 'font-bold text-rose-700 dark:text-rose-300' : 'text-slate-600 dark:text-slate-300'}`}>
-                          {formatFlowVolume(a.size)}
+                        <span
+                          className={`relative truncate max-w-[96px] text-right ${isWall ? 'font-bold text-rose-700 dark:text-rose-300' : 'text-slate-600 dark:text-slate-300'}`}
+                          title={a.lpLabel ?? undefined}
+                        >
+                          {a.lpLabel ? a.lpLabel : formatFlowVolume(a.size)}
                         </span>
                       </div>
                     );
@@ -420,18 +432,31 @@ export function OrderFlowVisualCharts({
                 </div>
               </div>
 
-              {/* Biggest Wall Summary */}
+              {/* Biggest Wall / Best BBO Summary */}
               {(report.bookMetrics?.topBidWall || report.bookMetrics?.topAskWall) && (
                 <div className="pt-2 border-t border-slate-100 dark:border-slate-800/70 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono-num">
-                  {report.bookMetrics?.topBidWall && (
-                    <span className="text-emerald-700 dark:text-emerald-400">
-                      Bid Wall @{formatExactFlowPrice(report.bookMetrics.topBidWall.price)} ({formatFlowVolume(report.bookMetrics.topBidWall.size)})
-                    </span>
-                  )}
-                  {report.bookMetrics?.topAskWall && (
-                    <span className="text-rose-700 dark:text-rose-400">
-                      Ask Wall @{formatExactFlowPrice(report.bookMetrics.topAskWall.price)} ({formatFlowVolume(report.bookMetrics.topAskWall.size)})
-                    </span>
+                  {orderBook?.bookKind === 'fx_lp_bbo' ? (
+                    <>
+                      <span className="text-emerald-700 dark:text-emerald-400">
+                        Best Spot Bid ${formatExactFlowPrice(report.bookMetrics?.bestBid ?? 0)}
+                      </span>
+                      <span className="text-rose-700 dark:text-rose-400">
+                        Best Spot Ask ${formatExactFlowPrice(report.bookMetrics?.bestAsk ?? 0)}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      {report.bookMetrics?.topBidWall && (
+                        <span className="text-emerald-700 dark:text-emerald-400">
+                          Bid Wall @{formatExactFlowPrice(report.bookMetrics.topBidWall.price)} ({formatFlowVolume(report.bookMetrics.topBidWall.size)})
+                        </span>
+                      )}
+                      {report.bookMetrics?.topAskWall && (
+                        <span className="text-rose-700 dark:text-rose-400">
+                          Ask Wall @{formatExactFlowPrice(report.bookMetrics.topAskWall.price)} ({formatFlowVolume(report.bookMetrics.topAskWall.size)})
+                        </span>
+                      )}
+                    </>
                   )}
                 </div>
               )}

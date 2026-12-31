@@ -875,6 +875,10 @@ async function fetchLiveGoldOrderBook(
 }
 
 interface SwissquoteEntry {
+  topo?: {
+    platform?: string;
+    server?: string;
+  };
   spreadProfilePrices?: Array<{
     spreadProfile?: string;
     bid?: number;
@@ -923,6 +927,7 @@ async function fetchXauUsdSpotQuote(force = false): Promise<XauUsdSpotQuote | nu
   let sqTs = 0;
 
   if (sqRes.status === 'fulfilled' && Array.isArray(sqRes.value)) {
+    ingestSwissquoteSpotSnapshot(sqRes.value);
     for (const entry of sqRes.value) {
       if (typeof entry.ts === 'number' && entry.ts > sqTs) sqTs = entry.ts;
       for (const p of entry.spreadProfilePrices ?? []) {
@@ -1706,10 +1711,10 @@ const ORDER_FLOW_META: Record<OrderFlowInstrumentKey, OrderFlowMeta> = {
   },
   XAUUSD: {
     key: 'XAUUSD',
-    instId: 'XAU-USDT-SWAP',
-    label: 'XAU/USD',
-    unit: 'ct',
-    contractSize: 0.001,
+    instId: 'XAU/USD',
+    label: 'XAU/USD Spot',
+    unit: 'ticks',
+    contractSize: 1,
   },
   'BTC-SPOT': {
     key: 'BTC-SPOT',
@@ -1857,11 +1862,319 @@ async function fetchOkxOrderFlowBook(
   };
 }
 
+// ---------------------------------------------------------------------------
+// REAL XAU/USD FX SPOT ORDER FLOW COLLECTOR (SWISSQUOTE MULTI-LP BBO + TICK RULE)
+// ---------------------------------------------------------------------------
+const SWISSQUOTE_XAU_URL =
+  'https://forex-data-feed.swissquote.com/public-quotes/bboquotes/instrument/XAU/USD';
+
+interface XauSpotQuoteSnapshot {
+  bid: number;
+  ask: number;
+  mid: number;
+  spread: number;
+  ts: number;
+}
+
+const xauSpotCollector = {
+  prevQuote: null as XauSpotQuoteSnapshot | null,
+  lastSide: 'buy' as 'buy' | 'sell',
+  seq: 0,
+  lastPollAt: 0,
+  lastClientAccessAt: 0,
+  latestBook: null as OrderFlowOrderBook | null,
+  latestMid: 0,
+  inflight: null as Promise<boolean> | null,
+  started: false,
+};
+
+function round3(n: number): number {
+  return Math.round(n * 1000) / 1000;
+}
+
+function buildSwissquoteLpOrderBook(entries: SwissquoteEntry[], updatedAt: number): OrderFlowOrderBook | null {
+  const bidBuckets = new Map<number, { count: number; labels: string[] }>();
+  const askBuckets = new Map<number, { count: number; labels: string[] }>();
+
+  for (const entry of entries) {
+    const serverTag = entry.topo?.server || entry.topo?.platform || 'LP';
+    for (const p of entry.spreadProfilePrices ?? []) {
+      const profile = String(p.spreadProfile ?? '').trim();
+      const rawBid = Number(p.bid ?? 0);
+      const rawAsk = Number(p.ask ?? 0);
+      if (!Number.isFinite(rawBid) || !Number.isFinite(rawAsk) || rawBid <= 0 || rawAsk < rawBid) {
+        continue;
+      }
+      const bidPx = round2(rawBid);
+      const askPx = round2(rawAsk);
+      const tag = profile ? `${profile}·${serverTag}` : serverTag;
+
+      const bRow = bidBuckets.get(bidPx) ?? { count: 0, labels: [] };
+      bRow.count += 1;
+      if (bRow.labels.length < 3 && !bRow.labels.includes(tag)) bRow.labels.push(tag);
+      bidBuckets.set(bidPx, bRow);
+
+      const aRow = askBuckets.get(askPx) ?? { count: 0, labels: [] };
+      aRow.count += 1;
+      if (aRow.labels.length < 3 && !aRow.labels.includes(tag)) aRow.labels.push(tag);
+      askBuckets.set(askPx, aRow);
+    }
+  }
+
+  if (bidBuckets.size === 0 || askBuckets.size === 0) return null;
+
+  const sortedBids = Array.from(bidBuckets.entries()).sort((a, b) => b[0] - a[0]);
+  const sortedAsks = Array.from(askBuckets.entries()).sort((a, b) => a[0] - b[0]);
+
+  let bidCum = 0;
+  const bids: OrderFlowBookLevel[] = sortedBids.map(([price, info]) => {
+    bidCum += info.count;
+    return {
+      price,
+      size: info.count,
+      total: info.count,
+      notional: round2(price * info.count),
+      cumulativeSize: bidCum,
+      lpLabel: info.labels.join(', '),
+    };
+  });
+
+  let askCum = 0;
+  const asks: OrderFlowBookLevel[] = sortedAsks.map(([price, info]) => {
+    askCum += info.count;
+    return {
+      price,
+      size: info.count,
+      total: info.count,
+      notional: round2(price * info.count),
+      cumulativeSize: askCum,
+      lpLabel: info.labels.join(', '),
+    };
+  });
+
+  const bestBid = bids[0]?.price ?? 0;
+  const bestAsk = asks[0]?.price ?? 0;
+  const totalLevels = bidCum + askCum;
+
+  return {
+    bids,
+    asks,
+    bestBid,
+    bestAsk,
+    spread: bestBid > 0 && bestAsk > 0 ? round2(Math.max(0, bestAsk - bestBid)) : 0,
+    bidTotal: bidCum,
+    askTotal: askCum,
+    buyPressurePct: totalLevels > 0 ? Math.round((bidCum / totalLevels) * 1000) / 10 : 50,
+    updatedAt,
+    bookKind: 'fx_lp_bbo',
+    sizeUnit: 'LP feeds',
+  };
+}
+
+function ingestSwissquoteSpotSnapshot(entries: SwissquoteEntry[]): boolean {
+  if (!Array.isArray(entries) || entries.length === 0) return false;
+
+  let bestQuote: {
+    bid: number;
+    ask: number;
+    spread: number;
+    ts: number;
+    lpVenue: string;
+    isElite: boolean;
+  } | null = null;
+
+  let latestTs = 0;
+  for (const entry of entries) {
+    const entryTs = typeof entry.ts === 'number' && Number.isFinite(entry.ts) ? entry.ts : 0;
+    if (entryTs > latestTs) latestTs = entryTs;
+    const serverName = entry.topo?.server || entry.topo?.platform || 'Swissquote';
+
+    for (const p of entry.spreadProfilePrices ?? []) {
+      const profile = String(p.spreadProfile ?? '').toLowerCase().trim();
+      const bid = Number(p.bid ?? 0);
+      const ask = Number(p.ask ?? 0);
+      if (!Number.isFinite(bid) || !Number.isFinite(ask) || bid <= 0 || ask < bid) continue;
+      const spread = ask - bid;
+      const isElite = profile === 'elite';
+      if (
+        !bestQuote ||
+        spread < bestQuote.spread - 0.0005 ||
+        (Math.abs(spread - bestQuote.spread) <= 0.0005 && isElite && !bestQuote.isElite)
+      ) {
+        bestQuote = {
+          bid,
+          ask,
+          spread,
+          ts: entryTs || Date.now(),
+          lpVenue: `Swissquote ${serverName}${profile ? ` · ${profile}` : ''}`,
+          isElite,
+        };
+      }
+    }
+  }
+
+  if (!bestQuote) return false;
+
+  const nowTs = Date.now();
+  const quoteTs = latestTs > 0 && Math.abs(nowTs - latestTs) < 60_000 ? latestTs : nowTs;
+  const book = buildSwissquoteLpOrderBook(entries, quoteTs);
+  if (book) xauSpotCollector.latestBook = book;
+
+  const mid = (bestQuote.bid + bestQuote.ask) / 2;
+  xauSpotCollector.latestMid = round2(mid);
+
+  const prev = xauSpotCollector.prevQuote;
+  if (
+    prev &&
+    Math.abs(bestQuote.bid - prev.bid) < 0.001 &&
+    Math.abs(bestQuote.ask - prev.ask) < 0.001
+  ) {
+    return false;
+  }
+
+  let side: 'buy' | 'sell' = xauSpotCollector.lastSide;
+  let execPrice = round2(mid);
+  let deltaPrice = 0;
+
+  if (!prev) {
+    side = 'buy';
+    execPrice = round2(bestQuote.ask);
+  } else {
+    const dMid = mid - prev.mid;
+    const dBid = bestQuote.bid - prev.bid;
+    const dAsk = bestQuote.ask - prev.ask;
+    deltaPrice = round3(dMid);
+
+    if (dMid > 0.0005 || (Math.abs(dMid) <= 0.0005 && dBid > 0.0005)) {
+      side = 'buy';
+      execPrice = round2(bestQuote.ask);
+    } else if (dMid < -0.0005 || (Math.abs(dMid) <= 0.0005 && dAsk < -0.0005)) {
+      side = 'sell';
+      execPrice = round2(bestQuote.bid);
+    } else {
+      side = xauSpotCollector.lastSide;
+      execPrice = round2(side === 'buy' ? bestQuote.ask : bestQuote.bid);
+    }
+  }
+
+  xauSpotCollector.lastSide = side;
+  xauSpotCollector.prevQuote = {
+    bid: bestQuote.bid,
+    ask: bestQuote.ask,
+    mid,
+    spread: bestQuote.spread,
+    ts: quoteTs,
+  };
+
+  const state = getOrderFlowBuffer('XAUUSD');
+  const tickTs = Math.max(quoteTs, (state.trades[state.trades.length - 1]?.ts ?? 0) + 1);
+  const trade: OrderFlowTrade = {
+    id: `sq-${tickTs}-${++xauSpotCollector.seq}`,
+    price: execPrice,
+    size: 1,
+    side,
+    ts: tickTs,
+    notional: execPrice,
+    bid: round2(bestQuote.bid),
+    ask: round2(bestQuote.ask),
+    spread: round2(bestQuote.spread),
+    deltaPrice,
+    lpVenue: bestQuote.lpVenue,
+  };
+
+  mergeTradesIntoBuffer(state, [trade]);
+  state.lastResponseAt = 0;
+  return true;
+}
+
+async function pollSwissquoteXauSpot(): Promise<boolean> {
+  if (xauSpotCollector.inflight) return xauSpotCollector.inflight;
+  xauSpotCollector.inflight = (async () => {
+    try {
+      const res = await fetch(SWISSQUOTE_XAU_URL, {
+        headers: { Accept: 'application/json', 'User-Agent': 'LiquidityObserver/1.0' },
+        signal: AbortSignal.timeout(4000),
+      });
+      if (!res.ok) return false;
+      const entries = (await res.json()) as SwissquoteEntry[];
+      xauSpotCollector.lastPollAt = Date.now();
+      return ingestSwissquoteSpotSnapshot(entries);
+    } catch {
+      return false;
+    } finally {
+      xauSpotCollector.inflight = null;
+    }
+  })();
+  return xauSpotCollector.inflight;
+}
+
+function startXauSpotCollector(): void {
+  if (xauSpotCollector.started) return;
+  xauSpotCollector.started = true;
+
+  const scheduleNext = () => {
+    const isActiveViewer = Date.now() - xauSpotCollector.lastClientAccessAt < 120_000;
+    const delayMs = isActiveViewer ? 850 : 2_500;
+    setTimeout(() => {
+      void pollSwissquoteXauSpot().finally(scheduleNext);
+    }, delayMs);
+  };
+
+  void pollSwissquoteXauSpot().finally(scheduleNext);
+}
+
 app.get('/api/market/orderflow', async (req, res) => {
   const rawKey = String(req.query.inst ?? 'BTC-FUT').toUpperCase().trim() as OrderFlowInstrumentKey;
   const meta = ORDER_FLOW_META[rawKey] ?? ORDER_FLOW_META['BTC-FUT'];
   const force = req.query.force === '1';
   const state = getOrderFlowBuffer(meta.key);
+
+  // Real XAU/USD FX Spot Order Flow (Swissquote Live BBO + Tick Rule, zero USDT swap)
+  if (meta.key === 'XAUUSD') {
+    xauSpotCollector.lastClientAccessAt = Date.now();
+    try {
+      if (force || Date.now() - xauSpotCollector.lastPollAt >= 750 || state.trades.length === 0) {
+        await pollSwissquoteXauSpot();
+      }
+      if (state.trades.length === 0 && !xauSpotCollector.latestBook) {
+        throw new Error('Live XAU/USD Spot feed from Swissquote is temporarily unavailable.');
+      }
+
+      const latestTrade = state.trades[state.trades.length - 1];
+      const lastPrice =
+        xauSpotCollector.latestMid > 0
+          ? xauSpotCollector.latestMid
+          : latestTrade?.price ?? xauSpotCollector.latestBook?.bestBid ?? 0;
+
+      const payload: OrderFlowResponse = {
+        key: meta.key,
+        instId: meta.instId,
+        label: meta.label,
+        unit: meta.unit,
+        source: 'swissquote_fx_spot',
+        feedNote:
+          'Real-time XAU/USD FX Spot LP BBO ticks (Swissquote Live5 · AT · Live7). Aggressor side is classified via live Bid/Ask Tick Rule.',
+        fetchedAt: Date.now(),
+        lastPrice,
+        trades: state.trades.slice(-2500),
+        bufferedTradeCount: state.trades.length,
+        orderBook: xauSpotCollector.latestBook,
+      };
+      state.lastResponseAt = Date.now();
+      state.cachedResponse = payload;
+      res.json(payload);
+      return;
+    } catch (err) {
+      if (state.cachedResponse) {
+        res.json(state.cachedResponse);
+        return;
+      }
+      res.status(502).json({
+        error: err instanceof Error ? err.message : 'Unable to load live XAU/USD Spot order flow.',
+      });
+      return;
+    }
+  }
 
   if (!force && state.cachedResponse && Date.now() - state.lastResponseAt < ORDER_FLOW_CACHE_TTL_MS) {
     res.json(state.cachedResponse);
@@ -2548,6 +2861,7 @@ async function startServer() {
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`Liquidity Observer server running on http://localhost:${PORT}`);
+    startXauSpotCollector();
   });
 }
 

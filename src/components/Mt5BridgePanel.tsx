@@ -42,6 +42,7 @@ interface Mt5BridgePanelProps {
   onCancelOrder: (orderId: string) => Promise<void>;
   onClearDryRun?: () => Promise<number>;
   onKillSwitch: (active: boolean, closeAll: boolean) => Promise<void>;
+  phoneView?: boolean;
 }
 
 const STATUS_STYLE: Record<Mt5OrderStatus, string> = {
@@ -71,6 +72,7 @@ export function Mt5BridgePanel({
   onCancelOrder,
   onClearDryRun,
   onKillSwitch,
+  phoneView = false,
 }: Mt5BridgePanelProps) {
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -700,7 +702,7 @@ export function Mt5BridgePanel({
             <button
               type="button"
               onClick={() => setTestSide('BUY')}
-              className={`py-1.5 text-xs font-bold rounded-md border transition-colors ${
+              className={`${phoneView ? 'min-h-[44px]' : 'py-1.5'} text-xs font-bold rounded-md border transition-colors ${
                 testSide === 'BUY'
                   ? 'bg-emerald-600 border-emerald-600 text-white'
                   : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
@@ -711,7 +713,7 @@ export function Mt5BridgePanel({
             <button
               type="button"
               onClick={() => setTestSide('SELL')}
-              className={`py-1.5 text-xs font-bold rounded-md border transition-colors ${
+              className={`${phoneView ? 'min-h-[44px]' : 'py-1.5'} text-xs font-bold rounded-md border transition-colors ${
                 testSide === 'SELL'
                   ? 'bg-rose-600 border-rose-600 text-white'
                   : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
@@ -815,7 +817,7 @@ export function Mt5BridgePanel({
             type="button"
             onClick={() => void handleTestPunch()}
             disabled={punching || killActive || !status}
-            className="w-full inline-flex items-center justify-center gap-1.5 py-2 text-xs font-semibold rounded-md bg-slate-900 dark:bg-amber-600 text-white hover:opacity-90 disabled:opacity-45"
+            className={`w-full ${phoneView ? 'min-h-[44px]' : 'py-2'} inline-flex items-center justify-center gap-1.5 text-xs font-semibold rounded-md bg-slate-900 dark:bg-amber-600 text-white hover:opacity-90 disabled:opacity-45`}
           >
             <Send className="w-3.5 h-3.5" aria-hidden="true" />
             {punching
@@ -837,10 +839,85 @@ export function Mt5BridgePanel({
             Synced live from MT5 EA heartbeat
           </span>
         </div>
-        <div className="overflow-x-auto grid-scroll">
+        <div className={phoneView ? '' : 'overflow-x-auto grid-scroll'}>
           {!status || status.positions.length === 0 ? (
             <div className="px-4 py-6 text-center text-xs text-slate-500 dark:text-slate-400">
               No open MT5 positions reported yet.
+            </div>
+          ) : phoneView ? (
+            <div className="divide-y divide-slate-200 dark:divide-slate-800">
+              {status.positions.map((pos) => (
+                <div key={pos.ticket} className="p-3.5 space-y-2.5 text-xs">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="font-bold text-slate-900 dark:text-slate-100">
+                        {pos.symbol} <span className="font-mono-num text-slate-400">#{pos.ticket}</span>
+                      </div>
+                      <div className={`font-bold font-mono-num text-[11px] ${pos.side === 'BUY' ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
+                        {pos.side} · {pos.lots.toFixed(2)} Lots
+                      </div>
+                    </div>
+                    <div className={`font-mono-num font-bold text-sm ${pos.profit >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
+                      {pos.profit >= 0 ? '+' : ''}{pos.profit.toFixed(2)}
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5 p-2 rounded-md bg-slate-50 dark:bg-slate-900/60 border border-slate-100 dark:border-slate-800 text-[11px] font-mono-num">
+                    <div><div className="text-[10px] text-slate-400">Open → Now</div><div>{pos.openPrice.toFixed(2)} → {pos.currentPrice.toFixed(2)}</div></div>
+                    <div><div className="text-[10px] text-slate-400">SL</div><div>{pos.stopLoss > 0 ? pos.stopLoss.toFixed(2) : '—'}</div></div>
+                    <div><div className="text-[10px] text-slate-400">TP</div><div>{pos.takeProfit > 0 ? pos.takeProfit.toFixed(2) : '—'}</div></div>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void onPunchOrder({
+                          action: 'PARTIAL_CLOSE',
+                          symbol: pos.symbol,
+                          ticket: pos.ticket,
+                          closeFraction: 0.5,
+                          comment: 'PG_PARTIAL_50',
+                          source: 'manual',
+                        })
+                      }
+                      className="min-h-[44px] px-2 text-xs font-semibold rounded-md border border-slate-300 dark:border-slate-700 hover:border-amber-500"
+                    >
+                      50%
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void onPunchOrder({
+                          action: 'MODIFY_SL',
+                          symbol: pos.symbol,
+                          ticket: pos.ticket,
+                          stopLoss: pos.openPrice,
+                          target: pos.takeProfit > 0 ? pos.takeProfit : undefined,
+                          comment: 'PG_SL_COST',
+                          source: 'manual',
+                        })
+                      }
+                      className="min-h-[44px] px-2 text-xs font-semibold rounded-md border border-slate-300 dark:border-slate-700 hover:border-blue-500"
+                    >
+                      SL→Cost
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void onPunchOrder({
+                          action: 'CLOSE',
+                          symbol: pos.symbol,
+                          ticket: pos.ticket,
+                          comment: 'PG_MANUAL_CLOSE',
+                          source: 'manual',
+                        })
+                      }
+                      className="min-h-[44px] px-2 text-xs font-semibold rounded-md border border-slate-300 dark:border-slate-700 hover:border-rose-500"
+                    >
+                      Close
+                    </button>
+                  </div>
+                </div>
+              ))}
             </div>
           ) : (
             <table className="w-full min-w-[720px] text-left border-collapse text-xs">
@@ -985,12 +1062,52 @@ export function Mt5BridgePanel({
             )}
           </div>
         </div>
-        <div className="overflow-x-auto grid-scroll">
+        <div className={phoneView ? '' : 'overflow-x-auto grid-scroll'}>
           {filteredOrders.length === 0 ? (
             <div className="px-4 py-8 text-center text-xs text-slate-500 dark:text-slate-400">
               {status && status.orders.length > 0
                 ? 'No commands match this status filter.'
                 : <>No MT5 commands logged yet. Use the Quick Punch Ticket above or click <strong>MT5</strong> on a XAUUSD or Gold Futures setup.</>}
+            </div>
+          ) : phoneView ? (
+            <div className="divide-y divide-slate-200 dark:divide-slate-800">
+              {filteredOrders.map((ord) => (
+                <div key={ord.id} className="p-3.5 space-y-2 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className={`font-bold font-mono-num ${ord.action === 'BUY' ? 'text-emerald-600 dark:text-emerald-400' : ord.action === 'SELL' ? 'text-rose-600 dark:text-rose-400' : 'text-slate-700 dark:text-slate-200'}`}>
+                        {ord.action} {ord.brokerSymbol}
+                      </span>
+                      <span className="font-mono-num text-slate-500 dark:text-slate-400">
+                        {ord.lots > 0 ? `${ord.lots.toFixed(2)}L` : ''}
+                      </span>
+                    </div>
+                    <span className={`px-1.5 py-0.5 text-[10px] font-bold rounded border ${STATUS_STYLE[ord.status]}`}>
+                      {ord.status}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] font-mono-num text-slate-500 dark:text-slate-400">
+                    <span>
+                      Fill {ord.fillPrice ? ord.fillPrice.toFixed(2) : ord.entryPrice > 0 ? ord.entryPrice.toFixed(2) : 'MKT'} · SL {ord.stopLoss > 0 ? ord.stopLoss.toFixed(2) : '—'}
+                    </span>
+                    <span>{formatTimeShort(ord.createdAt)}</span>
+                  </div>
+                  {(ord.error || ord.comment) && (
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                      {ord.brokerTicket ? `#${ord.brokerTicket}` : ord.error ? ord.error : ord.comment}
+                    </div>
+                  )}
+                  {ord.status === 'QUEUED' && (
+                    <button
+                      type="button"
+                      onClick={() => void onCancelOrder(ord.id)}
+                      className="w-full min-h-[44px] px-3 py-2 text-xs font-semibold rounded-md border border-rose-500/40 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10"
+                    >
+                      Cancel Queued Order
+                    </button>
+                  )}
+                </div>
+              ))}
             </div>
           ) : (
             <table className="w-full min-w-[880px] text-left border-collapse text-xs">

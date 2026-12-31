@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  CandlestickChart,
+  Layers,
+  LayoutGrid,
   Lock,
+  Monitor,
   Moon,
   Pause,
   Play,
@@ -8,9 +12,11 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  Smartphone,
   Sun,
   Volume2,
   VolumeX,
+  Zap,
 } from 'lucide-react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { AlertModal } from './components/AlertModal';
@@ -163,6 +169,19 @@ const LEGACY_GOLD_RULES_KEY = 'pulsegrid_gold_rules_v1';
 const XAU_RULES_KEY = 'liquidity_observer_xau_rules_v1';
 const LEGACY_XAU_RULES_KEY = 'pulsegrid_xau_rules_v1';
 const CRYPTO_RULES_KEY = 'liquidity_observer_crypto_rules_v1';
+const VIEW_MODE_KEY = 'liquidity_observer_view_mode_v1';
+
+type AppViewMode = 'auto' | 'phone' | 'desktop';
+
+function loadViewMode(): AppViewMode {
+  try {
+    const raw = window.localStorage.getItem(VIEW_MODE_KEY);
+    if (raw === 'phone' || raw === 'desktop' || raw === 'auto') return raw;
+  } catch {
+    // ignore storage errors
+  }
+  return 'auto';
+}
 
 function readStorageWithLegacyFallback(primaryKey: string, legacyKey: string): string | null {
   try {
@@ -386,6 +405,10 @@ export default function App() {
   const [market, setMarket] = useState<MarketCode>('US');
   const [navSection, setNavSection] = useState<NavSection>('screener');
   const [theme, setTheme] = useState<'dark' | 'light'>(persisted.theme ?? 'dark');
+  const [viewMode, setViewMode] = useState<AppViewMode>(() => loadViewMode());
+  const [isNarrowScreen, setIsNarrowScreen] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 640 : false,
+  );
   const [isLive, setIsLive] = useState(true);
   const [soundEnabled, setSoundEnabled] = useState<boolean>(
     persisted.soundEnabled ?? true,
@@ -574,6 +597,26 @@ export default function App() {
     if (theme === 'dark') root.classList.add('dark');
     else root.classList.remove('dark');
   }, [theme]);
+
+  // Track narrow phone Chrome viewport (<640px)
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(max-width: 639px)');
+    const sync = () => setIsNarrowScreen(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(VIEW_MODE_KEY, viewMode);
+    } catch {
+      // ignore storage errors
+    }
+  }, [viewMode]);
+
+  const isPhoneView = viewMode === 'phone' || (viewMode === 'auto' && isNarrowScreen);
 
   // Persist user data cleanly to localStorage only while signed out (prevents cross-user leakage)
   useEffect(() => {
@@ -2153,6 +2196,10 @@ export default function App() {
     }
   };
 
+  const handleTogglePhoneView = () => {
+    setViewMode(isPhoneView ? 'desktop' : 'phone');
+  };
+
   const handleToggleSound = () => {
     const next = !soundEnabled;
     setSoundEnabled(next);
@@ -2836,9 +2883,9 @@ export default function App() {
   const isDark = theme === 'dark';
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F3F5F9] text-slate-900 dark:bg-[#060A11] dark:text-slate-100">
+    <div className="min-h-dvh-chrome flex flex-col bg-[#F3F5F9] text-slate-900 dark:bg-[#060A11] dark:text-slate-100 overflow-x-hidden">
       {/* Top Bar Contract: 3 clean single-row zones */}
-      <header className="sticky top-0 z-40 h-14 px-4 lg:px-6 border-b border-slate-200/90 dark:border-slate-800/90 bg-white/95 dark:bg-[#0B111B]/95 backdrop-blur flex items-center justify-between gap-4 xl:gap-6">
+      <header className="sticky top-0 z-40 h-14 px-3 sm:px-4 lg:px-6 border-b border-slate-200/90 dark:border-slate-800/90 bg-white/95 dark:bg-[#0B111B]/95 backdrop-blur flex items-center justify-between gap-2 sm:gap-4 xl:gap-6">
         {/* Zone 1: Institutional Liquidity Observer Emblem & Wordmark */}
         <button
           type="button"
@@ -3116,13 +3163,13 @@ export default function App() {
           </button>
         </div>
 
-        <div className="flex items-center justify-between md:justify-end gap-2">
-          <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+        <div className="flex flex-wrap items-center justify-between md:justify-end gap-1.5 sm:gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2 text-xs text-slate-500 dark:text-slate-400">
             <button
               type="button"
               onClick={() => setIsLive((v) => !v)}
               aria-pressed={isLive}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-slate-300/80 dark:border-slate-700 bg-white dark:bg-[#0F1725] text-slate-700 dark:text-slate-200 hover:border-blue-500/60 transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1 rounded-md border border-slate-300/80 dark:border-slate-700 bg-white dark:bg-[#0F1725] text-slate-700 dark:text-slate-200 hover:border-blue-500/60 transition-colors whitespace-nowrap shrink-0"
             >
               <span
                 className={`w-1.5 h-1.5 rounded-full ${
@@ -3170,6 +3217,28 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={handleTogglePhoneView}
+              aria-pressed={isPhoneView}
+              aria-label={isPhoneView ? 'Switch to Desktop View' : 'Switch to Phone View'}
+              title="Toggle Chrome Phone View mode (430px ergonomic mobile layout)"
+              className={`inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-md border text-xs font-medium transition-colors whitespace-nowrap ${
+                isPhoneView
+                  ? 'border-blue-500/70 bg-blue-500/12 text-blue-700 dark:text-blue-300'
+                  : 'border-slate-300/80 dark:border-slate-700 bg-white dark:bg-[#0F1725] text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              {isPhoneView ? (
+                <Monitor className="w-3.5 h-3.5" aria-hidden="true" />
+              ) : (
+                <Smartphone className="w-3.5 h-3.5" aria-hidden="true" />
+              )}
+              <span>
+                {isPhoneView ? 'Desktop' : 'Phone'}
+                <span className="hidden sm:inline"> View</span>
+              </span>
+            </button>
             <button
               type="button"
               onClick={handleToggleSound}
@@ -3227,7 +3296,31 @@ export default function App() {
       )}
 
       {/* Main Content Viewport */}
-      <main className="flex-1 w-full max-w-[1600px] mx-auto px-4 lg:px-6 py-5 space-y-5">
+      <main
+        className={`flex-1 w-full mx-auto transition-all ${
+          isPhoneView
+            ? isNarrowScreen
+              ? 'px-3 py-3 pb-24 space-y-4 phone-view-frame'
+              : 'max-w-[430px] px-3 py-3 pb-24 space-y-4 phone-view-frame border-x border-slate-200/90 dark:border-slate-800/90 bg-[#F3F5F9] dark:bg-[#060A11] shadow-2xl'
+            : 'max-w-[1600px] px-4 lg:px-6 py-5 space-y-5'
+        }`}
+      >
+        {isPhoneView && (
+          <div className="px-3 py-1.5 rounded-md border border-blue-500/30 bg-blue-500/10 flex items-center justify-between gap-2 text-[11px]">
+            <span className="inline-flex items-center gap-1.5 font-medium text-blue-700 dark:text-blue-300">
+              <Smartphone className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              Chrome Phone View · Touch-Optimized
+            </span>
+            <button
+              type="button"
+              onClick={() => setViewMode('desktop')}
+              className="font-semibold text-blue-700 dark:text-blue-300 hover:underline whitespace-nowrap"
+            >
+              Exit Phone View
+            </button>
+          </div>
+        )}
+
         {/* Market Indices & Breadth Strip on Screener / Sectors / Watchlist */}
         {(navSection === 'screener' ||
           navSection === 'sectors' ||
@@ -3276,6 +3369,8 @@ export default function App() {
               xauRules={xauRules}
               xauVenue={xauVenue}
               isDark={isDark}
+              phoneView={isPhoneView}
+              onTogglePhoneView={handleTogglePhoneView}
               onXauVenueChange={(nextVenue) => setXauVenue(nextVenue)}
               onUpdateXauRules={handleUpdateXauRules}
               onExecuteXauPlan={handleExecuteXauPlan}
@@ -3373,6 +3468,8 @@ export default function App() {
             xauData={xauData}
             cryptoData={cryptoData}
             isDark={isDark}
+            phoneView={isPhoneView}
+            onTogglePhoneView={handleTogglePhoneView}
             onOpenAlertModal={(sym, price) => handleOpenAlertModal(sym, price)}
             onOpenChart={(symbol) => {
               setTvSymbol(symbol);
@@ -3851,8 +3948,52 @@ export default function App() {
         )}
       </main>
 
+      {/* Chrome Phone Bottom Navigation Bar (thumb-ergonomic, safe-area aware) */}
+      {isPhoneView && (
+        <nav
+          aria-label="Chrome Phone bottom navigation"
+          className={`fixed bottom-0 left-0 right-0 z-40 border-t border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-[#0B111B]/95 backdrop-blur chrome-safe-bottom ${
+            isNarrowScreen ? 'w-full' : 'max-w-[430px] mx-auto w-full border-x'
+          }`}
+        >
+          <div className="grid grid-cols-5 gap-0.5 px-1 pt-1">
+            {[
+              { id: 'screener' as NavSection, label: 'Markets', icon: LayoutGrid, activeGroup: 'markets' as PrimarySectionId },
+              { id: 'smc' as NavSection, label: 'SMC', icon: Layers, activeMatch: 'smc' as NavSection },
+              { id: 'orderflow' as NavSection, label: 'Flow', icon: CandlestickChart, activeMatch: 'orderflow' as NavSection },
+              { id: 'charts' as NavSection, label: 'Charts', icon: Search, activeMatch: 'charts' as NavSection },
+              { id: 'autopilot' as NavSection, label: 'Entry', icon: Zap, activeGroup: 'execution' as PrimarySectionId },
+            ].map((item) => {
+              const Icon = item.icon;
+              const isActive = item.activeGroup
+                ? getPrimarySectionForNav(navSection).id === item.activeGroup
+                : navSection === item.activeMatch;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => handleNavChange(item.id)}
+                  className={`min-h-[46px] flex flex-col items-center justify-center gap-0.5 rounded-md text-[10.5px] font-semibold transition-colors touch-manipulation ${
+                    isActive
+                      ? 'text-amber-600 dark:text-amber-400 bg-amber-500/10'
+                      : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                  }`}
+                >
+                  <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </nav>
+      )}
+
       {/* Quiet minimal footer */}
-      <footer className="mt-8 border-t border-slate-200/80 dark:border-slate-800/80 px-4 lg:px-6 py-4 text-xs text-slate-500 dark:text-slate-400 flex flex-wrap items-center justify-between gap-2">
+      <footer
+        className={`mt-8 border-t border-slate-200/80 dark:border-slate-800/80 px-4 lg:px-6 py-4 text-xs text-slate-500 dark:text-slate-400 flex flex-wrap items-center justify-between gap-2 ${
+          isPhoneView ? 'pb-24' : ''
+        }`}
+      >
         <span>Liquidity Observer · Institutional Equities, XAU/USD &amp; Execution Terminal</span>
         <span>Live quotes &amp; order book feeds refresh continuously.</span>
       </footer>
