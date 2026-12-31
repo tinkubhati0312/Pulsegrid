@@ -25,6 +25,11 @@ import type {
   MarketQuotesResponse,
   Mt5CreateOrderInput,
   Mt5Settings,
+  OrderFlowBookLevel,
+  OrderFlowInstrumentKey,
+  OrderFlowOrderBook,
+  OrderFlowResponse,
+  OrderFlowTrade,
   StockQuote,
   Timeframe,
   XauUsdChartResponse,
@@ -1669,6 +1674,273 @@ app.get('/api/market/crypto/chart', async (req, res) => {
   } catch (err) {
     res.status(502).json({
       error: err instanceof Error ? err.message : 'Unable to load crypto candlestick data.',
+    });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// LIVE ORDER FLOW & FOOTPRINT TICK FEED (OKX REAL TRADES + 20-LEVEL BOOK)
+// ---------------------------------------------------------------------------
+interface OrderFlowMeta {
+  key: OrderFlowInstrumentKey;
+  instId: string;
+  label: string;
+  unit: string;
+  contractSize: number; // notional multiplier (e.g. OKX BTC-SWAP = 0.01 BTC/ct, XAU-SWAP = 0.001 oz/ct)
+}
+
+const ORDER_FLOW_META: Record<OrderFlowInstrumentKey, OrderFlowMeta> = {
+  'BTC-FUT': {
+    key: 'BTC-FUT',
+    instId: 'BTC-USDT-SWAP',
+    label: 'BTC Perp',
+    unit: 'ct',
+    contractSize: 0.01,
+  },
+  'ETH-FUT': {
+    key: 'ETH-FUT',
+    instId: 'ETH-USDT-SWAP',
+    label: 'ETH Perp',
+    unit: 'ct',
+    contractSize: 0.1,
+  },
+  XAUUSD: {
+    key: 'XAUUSD',
+    instId: 'XAU-USDT-SWAP',
+    label: 'XAU/USD',
+    unit: 'ct',
+    contractSize: 0.001,
+  },
+  'BTC-SPOT': {
+    key: 'BTC-SPOT',
+    instId: 'BTC-USDT',
+    label: 'BTC Spot',
+    unit: 'BTC',
+    contractSize: 1,
+  },
+  'ETH-SPOT': {
+    key: 'ETH-SPOT',
+    instId: 'ETH-USDT',
+    label: 'ETH Spot',
+    unit: 'ETH',
+    contractSize: 1,
+  },
+};
+
+const ORDER_FLOW_MAX_BUFFER = 4000;
+const ORDER_FLOW_CACHE_TTL_MS = 1800;
+
+interface OrderFlowBufferState {
+  trades: OrderFlowTrade[];
+  tradeIds: Set<string>;
+  backfilled: boolean;
+  lastResponseAt: number;
+  cachedResponse: OrderFlowResponse | null;
+}
+
+const orderFlowBuffers = new Map<OrderFlowInstrumentKey, OrderFlowBufferState>();
+
+function getOrderFlowBuffer(key: OrderFlowInstrumentKey): OrderFlowBufferState {
+  let state = orderFlowBuffers.get(key);
+  if (!state) {
+    state = {
+      trades: [],
+      tradeIds: new Set<string>(),
+      backfilled: false,
+      lastResponseAt: 0,
+      cachedResponse: null,
+    };
+    orderFlowBuffers.set(key, state);
+  }
+  return state;
+}
+
+function parseOkxTrades(rawRows: unknown, contractSize: number): OrderFlowTrade[] {
+  if (!Array.isArray(rawRows)) return [];
+  const parsed: OrderFlowTrade[] = [];
+  for (const row of rawRows) {
+    if (!row || typeof row !== 'object') continue;
+    const r = row as Record<string, unknown>;
+    const id = String(r.tradeId ?? '');
+    const price = Number(r.px);
+    const size = Number(r.sz);
+    const ts = Number(r.ts);
+    const side = r.side === 'sell' ? 'sell' : r.side === 'buy' ? 'buy' : null;
+    if (!id || !side || !Number.isFinite(price) || !Number.isFinite(size) || !Number.isFinite(ts) || price <= 0 || size <= 0) {
+      continue;
+    }
+    parsed.push({
+      id,
+      price,
+      size,
+      side,
+      ts,
+      notional: price * size * contractSize,
+    });
+  }
+  return parsed;
+}
+
+function mergeTradesIntoBuffer(state: OrderFlowBufferState, incoming: OrderFlowTrade[]): void {
+  let added = 0;
+  for (const t of incoming) {
+    if (state.tradeIds.has(t.id)) continue;
+    state.tradeIds.add(t.id);
+    state.trades.push(t);
+    added++;
+  }
+  if (added > 0) {
+    state.trades.sort((a, b) => a.ts - b.ts || Number(a.id) - Number(b.id));
+    if (state.trades.length > ORDER_FLOW_MAX_BUFFER) {
+      const dropCount = state.trades.length - ORDER_FLOW_MAX_BUFFER;
+      const dropped = state.trades.splice(0, dropCount);
+      for (const d of dropped) state.tradeIds.delete(d.id);
+    }
+  }
+}
+
+async function fetchOkxOrderFlowBook(
+  instId: string,
+  contractSize: number,
+): Promise<OrderFlowOrderBook | null> {
+  const res = await fetch(
+    `https://www.okx.com/api/v5/market/books?instId=${encodeURIComponent(instId)}&sz=20`,
+    {
+      headers: { Accept: 'application/json', 'User-Agent': 'LiquidityObserver/1.0' },
+      signal: AbortSignal.timeout(4500),
+    },
+  );
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    code?: string;
+    data?: Array<{ bids?: string[][]; asks?: string[][]; ts?: string }>;
+  };
+  const book = json.data?.[0];
+  if (!book) return null;
+
+  const parseSide = (rows: string[][] | undefined): OrderFlowBookLevel[] => {
+    let cum = 0;
+    const out: OrderFlowBookLevel[] = [];
+    for (const r of rows ?? []) {
+      const price = Number(r[0]);
+      const size = Number(r[1]);
+      if (!Number.isFinite(price) || !Number.isFinite(size) || price <= 0 || size < 0) continue;
+      cum += size;
+      out.push({
+        price,
+        size,
+        total: size,
+        notional: price * size * contractSize,
+        cumulativeSize: cum,
+      });
+    }
+    return out;
+  };
+
+  const bids = parseSide(book.bids);
+  const asks = parseSide(book.asks);
+  const bidTotal = bids[bids.length - 1]?.cumulativeSize ?? 0;
+  const askTotal = asks[asks.length - 1]?.cumulativeSize ?? 0;
+  const bestBid = bids[0]?.price ?? 0;
+  const bestAsk = asks[0]?.price ?? 0;
+  const totalSide = bidTotal + askTotal;
+  return {
+    bids,
+    asks,
+    bestBid,
+    bestAsk,
+    spread: bestBid > 0 && bestAsk > 0 ? Math.max(0, bestAsk - bestBid) : 0,
+    bidTotal,
+    askTotal,
+    buyPressurePct: totalSide > 0 ? Math.round((bidTotal / totalSide) * 1000) / 10 : 50,
+    updatedAt: Number(book.ts) || Date.now(),
+  };
+}
+
+app.get('/api/market/orderflow', async (req, res) => {
+  const rawKey = String(req.query.inst ?? 'BTC-FUT').toUpperCase().trim() as OrderFlowInstrumentKey;
+  const meta = ORDER_FLOW_META[rawKey] ?? ORDER_FLOW_META['BTC-FUT'];
+  const force = req.query.force === '1';
+  const state = getOrderFlowBuffer(meta.key);
+
+  if (!force && state.cachedResponse && Date.now() - state.lastResponseAt < ORDER_FLOW_CACHE_TTL_MS) {
+    res.json(state.cachedResponse);
+    return;
+  }
+
+  try {
+    const fetchRecent = fetch(
+      `https://www.okx.com/api/v5/market/trades?instId=${encodeURIComponent(meta.instId)}&limit=500`,
+      {
+        headers: { Accept: 'application/json', 'User-Agent': 'LiquidityObserver/1.0' },
+        signal: AbortSignal.timeout(5000),
+      },
+    ).then((r) => (r.ok ? r.json() : null));
+
+    const [recentJson, orderBook] = await Promise.all([
+      fetchRecent,
+      fetchOkxOrderFlowBook(meta.instId, meta.contractSize).catch(() => null),
+    ]);
+
+    const recentTrades = parseOkxTrades(
+      (recentJson as { data?: unknown } | null)?.data,
+      meta.contractSize,
+    );
+    mergeTradesIntoBuffer(state, recentTrades);
+
+    // On first cold fetch, backfill 6 pages (~600 more trades) for instant multi-bar Footprint history
+    if (!state.backfilled && state.trades.length > 0) {
+      state.backfilled = true;
+      let afterId = state.trades[0]?.id;
+      for (let page = 0; page < 6 && afterId; page++) {
+        try {
+          const histRes = await fetch(
+            `https://www.okx.com/api/v5/market/history-trades?instId=${encodeURIComponent(meta.instId)}&limit=100&after=${encodeURIComponent(afterId)}`,
+            {
+              headers: { Accept: 'application/json', 'User-Agent': 'LiquidityObserver/1.0' },
+              signal: AbortSignal.timeout(4000),
+            },
+          );
+          if (!histRes.ok) break;
+          const histJson = (await histRes.json()) as { data?: unknown };
+          const pageTrades = parseOkxTrades(histJson?.data, meta.contractSize);
+          if (pageTrades.length === 0) break;
+          mergeTradesIntoBuffer(state, pageTrades);
+          const oldest = pageTrades[pageTrades.length - 1];
+          if (!oldest || oldest.id === afterId) break;
+          afterId = oldest.id;
+        } catch {
+          break;
+        }
+      }
+    }
+
+    const latestTrade = state.trades[state.trades.length - 1];
+    const lastPrice = latestTrade?.price ?? orderBook?.bestBid ?? 0;
+
+    const payload: OrderFlowResponse = {
+      key: meta.key,
+      instId: meta.instId,
+      label: meta.label,
+      unit: meta.unit,
+      source: 'okx_live_trades',
+      fetchedAt: Date.now(),
+      lastPrice,
+      trades: state.trades.slice(-2500),
+      bufferedTradeCount: state.trades.length,
+      orderBook,
+    };
+
+    state.lastResponseAt = Date.now();
+    state.cachedResponse = payload;
+    res.json(payload);
+  } catch (err) {
+    if (state.cachedResponse) {
+      res.json(state.cachedResponse);
+      return;
+    }
+    res.status(502).json({
+      error: err instanceof Error ? err.message : 'Unable to load live order flow trades.',
     });
   }
 });

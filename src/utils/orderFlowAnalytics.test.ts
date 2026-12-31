@@ -1,0 +1,142 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import type { OrderFlowOrderBook, OrderFlowTrade } from '../types/market';
+import {
+  bucketPrice,
+  buildOrderFlowReport,
+  computeOrderFlowBookMetrics,
+  computeValueArea,
+  formatFlowPrice,
+  formatFlowVolume,
+  formatSignedVolume,
+  getDefaultTickStep,
+} from './orderFlowAnalytics';
+
+function makeTrades(
+  specs: Array<[tsSec: number, price: number, size: number, side: 'buy' | 'sell']>,
+): OrderFlowTrade[] {
+  return specs.map(([tsSec, price, size, side], idx) => ({
+    id: String(idx + 1),
+    ts: tsSec * 1000,
+    price,
+    size,
+    side,
+    notional: price * size,
+  }));
+}
+
+describe('orderFlowAnalytics', () => {
+  it('handles empty trade feeds safely', () => {
+    const report = buildOrderFlowReport([], null, { timeframeSec: 60, tickSize: 10 });
+    assert.equal(report.bars.length, 0);
+    assert.equal(report.priceLadder.length, 0);
+    assert.equal(report.summary.regime, 'BALANCED');
+    assert.equal(report.summary.totalVolume, 0);
+  });
+
+  it('buckets prices cleanly and picks sensible default tick sizes', () => {
+    assert.equal(bucketPrice(51267.4, 10), 51270);
+    assert.equal(bucketPrice(3577.22, 0.5), 3577);
+    assert.equal(bucketPrice(3577.32, 0.5), 3577.5);
+    assert.equal(getDefaultTickStep('BTC-FUT', 51200), 10);
+    assert.equal(getDefaultTickStep('XAUUSD', 3577), 0.5);
+    assert.equal(formatFlowPrice(51270, 10), '51,270');
+    assert.equal(formatFlowVolume(12500), '12.5K');
+    assert.equal(formatSignedVolume(-150), '-150');
+  });
+
+  it('computes footprint Bid x Ask clusters, POC, Delta, CVD, and diagonal imbalances', () => {
+    const base = 1_700_000_040; // aligned to 60s bucket
+    const trades = makeTrades([
+      // Bar 1: heavy aggressive buying at 110 lifting ask above diagonal bid 100
+      [base + 2, 100, 2, 'sell'], // bid vol at 100 = 2
+      [base + 4, 110, 12, 'buy'], // ask vol at 110 = 12 (6x diagonal bid 2 -> BUY imbalance!)
+      [base + 6, 110, 4, 'sell'], // bid vol at 110 = 4 (POC = 110, total 16)
+      [base + 8, 120, 6, 'buy'], // ask vol at 120 = 6
+      // Bar 2: aggressive selling at 100 hitting bid below diagonal ask 110
+      [base + 62, 120, 3, 'buy'],
+      [base + 65, 110, 1, 'buy'], // ask vol at 110 = 1
+      [base + 68, 100, 15, 'sell'], // bid vol at 100 = 15 (15x diagonal ask 1 -> SELL imbalance!)
+      [base + 72, 100, 2, 'buy'],
+    ]);
+
+    const report = buildOrderFlowReport(trades, null, {
+      timeframeSec: 60,
+      tickSize: 10,
+      imbalanceRatio: 3,
+    });
+
+    assert.equal(report.bars.length, 2);
+    const bar1 = report.bars[0];
+    assert.equal(bar1.pocPrice, 110);
+    assert.equal(bar1.buyVolume, 18);
+    assert.equal(bar1.sellVolume, 6);
+    assert.equal(bar1.delta, 12);
+    assert.equal(bar1.cvd, 12);
+    assert.ok(bar1.buyImbalances >= 1, 'should detect BUY diagonal imbalance in bar 1');
+    const lvl110 = bar1.levels.find((l) => l.price === 110);
+    assert.equal(lvl110?.bidVol, 4);
+    assert.equal(lvl110?.askVol, 12);
+    assert.equal(lvl110?.imbalance, 'BUY');
+
+    const bar2 = report.bars[1];
+    assert.equal(bar2.delta, -9);
+    assert.equal(bar2.cvd, 3);
+    assert.ok(bar2.sellImbalances >= 1, 'should detect SELL diagonal imbalance in bar 2');
+  });
+
+  it('calculates 70% Value Area (POC, VAH, VAL) accurately', () => {
+    const va = computeValueArea(
+      [
+        { price: 100, totalVol: 5 },
+        { price: 101, totalVol: 20 },
+        { price: 102, totalVol: 40 }, // POC
+        { price: 103, totalVol: 25 },
+        { price: 104, totalVol: 10 },
+      ],
+      0.7,
+    );
+    assert.equal(va.pocPrice, 102);
+    assert.equal(va.val, 101);
+    assert.equal(va.vah, 103);
+  });
+
+  it('detects bullish absorption when negative delta meets rising price', () => {
+    const base = 1_700_000_000;
+    const trades = makeTrades([
+      [base + 1, 100, 30, 'sell'],
+      [base + 5, 100.5, 25, 'sell'],
+      [base + 10, 101, 20, 'sell'],
+      [base + 15, 101.5, 20, 'buy'],
+      [base + 20, 102, 10, 'buy'],
+    ]);
+    const report = buildOrderFlowReport(trades, null, { timeframeSec: 60, tickSize: 0.5 });
+    assert.equal(report.summary.regime, 'BULLISH_ABSORPTION');
+    assert.ok(report.summary.netDelta < 0);
+  });
+
+  it('extracts biggest bid and ask liquidity walls from live order book', () => {
+    const book: OrderFlowOrderBook = {
+      bids: [
+        { price: 100, size: 10, total: 10, notional: 1000, cumulativeSize: 10 },
+        { price: 99, size: 80, total: 80, notional: 7920, cumulativeSize: 90 },
+      ],
+      asks: [
+        { price: 101, size: 15, total: 15, notional: 1515, cumulativeSize: 15 },
+        { price: 102, size: 65, total: 65, notional: 6630, cumulativeSize: 80 },
+      ],
+      bestBid: 100,
+      bestAsk: 101,
+      spread: 1,
+      bidTotal: 90,
+      askTotal: 80,
+      buyPressurePct: 52.9,
+      updatedAt: Date.now(),
+    };
+    const m = computeOrderFlowBookMetrics(book);
+    assert.ok(m);
+    assert.equal(m.topBidWall?.price, 99);
+    assert.equal(m.topAskWall?.price, 102);
+    assert.equal(m.spread, 1);
+  });
+});

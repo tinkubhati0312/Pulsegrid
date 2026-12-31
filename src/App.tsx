@@ -24,6 +24,7 @@ import { LoginGateCard } from './components/LoginGateCard';
 import { TradingViewChartPanel } from './components/TradingViewChartPanel';
 import { MarketPulseStrip } from './components/MarketPulseStrip';
 import { PnLAccountView } from './components/PnLAccountView';
+import { OrderFlowView } from './components/OrderFlowView';
 import { ScreenerTable } from './components/ScreenerTable';
 import { SectorHeatmap } from './components/SectorHeatmap';
 import { SmartMoneyView } from './components/SmartMoneyView';
@@ -251,7 +252,10 @@ const PRIMARY_SECTIONS: PrimarySectionGroup[] = [
     id: 'smc',
     label: 'Smart Money',
     defaultTab: 'smc',
-    items: [{ id: 'smc', label: 'SMC Analysis' }],
+    items: [
+      { id: 'smc', label: 'SMC Analysis' },
+      { id: 'orderflow', label: 'Order Flow & Footprint' },
+    ],
   },
   {
     id: 'charts',
@@ -3370,6 +3374,17 @@ export default function App() {
             cryptoData={cryptoData}
             isDark={isDark}
             onOpenAlertModal={(sym, price) => handleOpenAlertModal(sym, price)}
+            onOpenChart={(symbol) => {
+              setTvSymbol(symbol);
+              setNavSection('charts');
+            }}
+          />
+        )}
+
+        {/* LIVE ORDER FLOW & FOOTPRINT CLUSTER DESK */}
+        {navSection === 'orderflow' && (
+          <OrderFlowView
+            isDark={isDark}
             onOpenChart={(symbol) => {
               setTvSymbol(symbol);
               setNavSection('charts');

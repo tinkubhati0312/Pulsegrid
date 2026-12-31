@@ -8,6 +8,7 @@ export type NavSection =
   | 'gold'
   | 'crypto'
   | 'smc'
+  | 'orderflow'
   | 'charts'
   | 'autopilot'
   | 'pnl'
@@ -836,4 +837,51 @@ export interface CryptoChartResponse {
   ticker: CryptoMarketTicker | null;
 }
 
+export type OrderFlowInstrumentKey =
+  | 'BTC-FUT'
+  | 'ETH-FUT'
+  | 'XAUUSD'
+  | 'BTC-SPOT'
+  | 'ETH-SPOT';
 
+export interface OrderFlowTrade {
+  id: string;
+  price: number;
+  size: number;
+  side: 'buy' | 'sell';
+  ts: number;
+  notional: number;
+}
+
+export interface OrderFlowBookLevel {
+  price: number;
+  size: number;
+  total: number;
+  notional: number;
+  cumulativeSize: number;
+}
+
+export interface OrderFlowOrderBook {
+  bids: OrderFlowBookLevel[];
+  asks: OrderFlowBookLevel[];
+  bestBid: number;
+  bestAsk: number;
+  spread: number;
+  bidTotal: number;
+  askTotal: number;
+  buyPressurePct: number;
+  updatedAt: number;
+}
+
+export interface OrderFlowResponse {
+  key: OrderFlowInstrumentKey;
+  instId: string;
+  label: string;
+  unit: string;
+  source: 'okx_live_trades';
+  fetchedAt: number;
+  lastPrice: number;
+  trades: OrderFlowTrade[];
+  bufferedTradeCount: number;
+  orderBook: OrderFlowOrderBook | null;
+}
