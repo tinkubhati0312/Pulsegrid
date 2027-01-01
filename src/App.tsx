@@ -37,6 +37,8 @@ import { SmartMoneyView } from './components/SmartMoneyView';
 import { ToastStack } from './components/ToastStack';
 import { ActiveSetupsBar } from './components/ActiveSetupsBar';
 import { CommandPalette } from './components/CommandPalette';
+import { OfflineIndicator } from './components/OfflineIndicator';
+import { PWAInstallButton } from './components/PWAInstallButton';
 import type { OrderFlowInstrumentKey } from './types/market';
 import type { OrderFlowTimeframeSec } from './utils/orderFlowAnalytics';
 import { auth, signInWithGoogle, signOutUser } from './firebase';
@@ -2979,8 +2981,9 @@ export default function App() {
           })}
         </nav>
 
-        {/* Zone 3: Google Account & primary action */}
+        {/* Zone 3: Install, Google Account & primary action */}
         <div className="flex items-center gap-2 shrink-0">
+          <PWAInstallButton />
           <AuthButton
             user={user}
             authReady={authReady}
@@ -4084,6 +4087,8 @@ export default function App() {
           else if (key === 'refresh') void fetchLiveQuotes(market, true);
         }}
       />
+
+      <OfflineIndicator />
     </div>
   );
 }
