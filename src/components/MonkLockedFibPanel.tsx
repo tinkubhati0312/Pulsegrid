@@ -60,7 +60,7 @@ export function MonkLockedFibPanel({
   const fib = report.lockedFib;
   const px = report.currentPrice || 1;
 
-  const anchorOptions = [
+  const rawAnchorOptions = [
     { label: 'Full History', value: '' },
     ...(['30', '50', '80'] as const)
       .filter((n) => candles.length > Number(n) + 5)
@@ -80,6 +80,14 @@ export function MonkLockedFibPanel({
         value: String(s.time),
       })),
   ];
+
+  // Deduplicate by value so overlapping IT/LT swings or preset bar counts don't collide
+  const seenAnchorValues = new Set<string>();
+  const anchorOptions = rawAnchorOptions.filter((opt) => {
+    if (seenAnchorValues.has(opt.value)) return false;
+    seenAnchorValues.add(opt.value);
+    return true;
+  });
 
   // Sort fib levels highest price -> lowest price for intuitive ladder scan
   const sortedLevels = [...fib.levels].sort((a, b) => b.price - a.price);

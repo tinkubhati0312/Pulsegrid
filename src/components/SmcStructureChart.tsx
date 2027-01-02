@@ -1,7 +1,17 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Maximize2, Minimize2, Move, RotateCcw, ZoomIn, ZoomOut } from 'lucide-react';
 import type { Candle } from '../types/market';
 import { formatSmcPrice, type SmcAnalysisReport } from '../utils/smcAnalytics';
 import type { MonkIctReport } from '../utils/monkLockedFib';
+import {
+  computeChartBounds,
+  createDefaultViewport,
+  isViewportModified,
+  panViewport,
+  zoomViewportX,
+  zoomViewportY,
+  type ChartViewport,
+} from '../utils/smcChartViewport';
 
 interface SmcStructureChartProps {
   candles: Candle[];
@@ -23,8 +33,6 @@ interface LayerState {
   killzones: boolean;
   monkExtras: boolean;
 }
-
-const MAX_VISIBLE = 78;
 
 function formatCandleTime(unixSec: number, timeframe: string): string {
   if (!Number.isFinite(unixSec)) return '—';
@@ -69,64 +77,129 @@ export function SmcStructureChart({
     monkExtras: true,
   });
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const [freeMove, setFreeMove] = useState<boolean>(false);
+  const [tallMode, setTallMode] = useState<boolean>(false);
+  const [isDragging, setIsDragging] = useState<boolean>(false);
+  const [isCompactWidth, setIsCompactWidth] = useState<boolean>(false);
+  const [viewport, setViewport] = useState<ChartViewport>(() =>
+    createDefaultViewport(candles.length),
+  );
+  const clipId = useId().replace(/:/g, '');
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const dragModeRef = useRef<'none' | 'pan' | 'yscale' | 'pinch'>('none');
+  const lastPinchDistRef = useRef<number | null>(null);
+  const freeMoveRef = useRef(freeMove);
+  freeMoveRef.current = freeMove;
+
+  // Detect narrow mobile container width so SVG labels & candles remain crisp
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const update = () => {
+      setIsCompactWidth(el.clientWidth > 0 && el.clientWidth < 600);
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  // Reset viewport cleanly when switching symbol or timeframe
+  const resetKey = `${report.symbol}:${report.timeframe}`;
+  const prevResetKeyRef = useRef(resetKey);
+  useEffect(() => {
+    if (prevResetKeyRef.current !== resetKey) {
+      prevResetKeyRef.current = resetKey;
+      setViewport(createDefaultViewport(candles.length));
+      setHoverIdx(null);
+    }
+  }, [resetKey, candles.length]);
 
   const toggleLayer = (key: keyof LayerState) => {
     setLayers((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
+  const resetViewport = () => {
+    setViewport(createDefaultViewport(candles.length));
+    setHoverIdx(null);
+  };
+
   const view = useMemo(() => {
-    const startIdx = Math.max(0, candles.length - MAX_VISIBLE);
-    const slice = candles.slice(startIdx);
-    const count = slice.length;
-
-    let minP = Infinity;
-    let maxP = -Infinity;
-    for (const c of slice) {
-      if (c.low < minP) minP = c.low;
-      if (c.high > maxP) maxP = c.high;
-    }
-
-    // Include key overlays within reasonable bounds so zones aren't clipped off-canvas
     const dr = report.dealingRange;
-    if (layers.range && Number.isFinite(dr.high) && Number.isFinite(dr.low) && dr.high > dr.low) {
-      const candleSpan = Math.max(0.0001, maxP - minP);
-      if (dr.high <= maxP + candleSpan * 0.45) maxP = Math.max(maxP, dr.high);
-      if (dr.low >= minP - candleSpan * 0.45) minP = Math.min(minP, dr.low);
-    }
+    const bounds = computeChartBounds(
+      candles,
+      viewport,
+      report.currentPrice,
+      layers.range ? { high: dr.high, low: dr.low } : null,
+    );
+    const slice = candles.slice(bounds.sliceStart, bounds.sliceEnd);
+    const spanBars = Math.max(1, bounds.rightIndex - bounds.leftIndex);
+    return {
+      ...bounds,
+      startIdx: bounds.sliceStart,
+      slice,
+      count: slice.length,
+      spanBars,
+    };
+  }, [candles, viewport, report.currentPrice, report.dealingRange, layers.range]);
 
-    if (!Number.isFinite(minP) || !Number.isFinite(maxP) || maxP <= minP) {
-      const base = report.currentPrice || 100;
-      minP = base * 0.99;
-      maxP = base * 1.01;
-    }
+  const viewModified = isViewportModified(viewport, candles.length);
 
-    const pad = (maxP - minP) * 0.1;
-    const yMin = minP - pad;
-    const yMax = maxP + pad;
-    const ySpan = Math.max(0.0001, yMax - yMin);
-
-    return { startIdx, slice, count, yMin, yMax, ySpan };
-  }, [candles, report, layers.range]);
-
-  // SVG coordinate system
-  const width = 1040;
-  const height = 430;
-  const padLeft = 16;
-  const padRight = 84;
+  // Responsive SVG coordinate system (desktop pixel-identical, mobile enlarged for clarity)
+  const width = isCompactWidth ? 560 : 1040;
+  const height = tallMode
+    ? isCompactWidth
+      ? 500
+      : 580
+    : isCompactWidth
+      ? 360
+      : 430;
+  const padLeft = isCompactWidth ? 10 : 16;
+  const padRight = isCompactWidth ? 58 : 84;
   const padTop = 26;
   const padBottom = 34;
   const plotW = width - padLeft - padRight;
   const plotH = height - padTop - padBottom;
 
-  const stepX = view.count > 0 ? plotW / view.count : plotW;
-  const bodyW = Math.max(2.5, Math.min(9, stepX * 0.62));
+  const stepX = plotW / view.spanBars;
+  const bodyW = Math.max(2, Math.min(18, stepX * 0.64));
 
-  const xForLocal = (localIdx: number) => padLeft + (localIdx + 0.5) * stepX;
-  const xForGlobal = (globalIdx: number) => xForLocal(globalIdx - view.startIdx);
+  const xForGlobal = (globalIdx: number) =>
+    padLeft + (globalIdx + 0.5 - view.leftIndex) * stepX;
+  const xForLocal = (localIdx: number) => xForGlobal(view.sliceStart + localIdx);
   const yForPrice = (price: number) =>
     padTop + ((view.yMax - price) / view.ySpan) * plotH;
 
   const clampY = (y: number) => Math.max(padTop, Math.min(padTop + plotH, y));
+
+  // Non-passive wheel handler for smooth zoom when Free Move is active or Ctrl/Meta/Shift held
+  useEffect(() => {
+    const el = svgRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      const wantZoom = freeMoveRef.current || e.ctrlKey || e.metaKey || e.shiftKey;
+      if (!wantZoom) return;
+      e.preventDefault();
+      const rect = el.getBoundingClientRect();
+      const relX = (e.clientX - rect.left) / Math.max(1, rect.width);
+      const plotFrac = Math.max(
+        0,
+        Math.min(1, (relX * width - padLeft) / Math.max(1, plotW)),
+      );
+      const zoomOut = e.deltaY > 0;
+      if (e.shiftKey || relX * width >= width - padRight) {
+        setViewport((prev) => zoomViewportY(prev, zoomOut ? 0.88 : 1.14));
+      } else {
+        setViewport((prev) =>
+          zoomViewportX(prev, candles.length, zoomOut ? 1.16 : 0.86, plotFrac),
+        );
+      }
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [candles.length, width, plotW, padLeft, padRight]);
 
   // Palette adapted cleanly to light/dark themes
   const gridColor = isDark ? 'rgba(148,163,184,0.12)' : 'rgba(100,116,139,0.16)';
@@ -154,19 +227,25 @@ export function SmcStructureChart({
     });
   }, [view.yMin, view.ySpan]);
 
-  // Time axis labels
+  // Time axis labels (spaced by pixel gap and kept clear of left/right edges)
   const timeTicks = useMemo(() => {
     if (view.count === 0) return [];
-    const step = Math.max(1, Math.floor(view.count / 7));
-    const list: Array<{ idx: number; label: string }> = [];
+    const targetTicks = isCompactWidth ? 5 : 7;
+    const minPxGap = isCompactWidth ? 68 : 84;
+    const step = Math.max(1, Math.floor(view.count / targetTicks));
+    const list: Array<{ idx: number; x: number; label: string }> = [];
     for (let i = 0; i < view.count; i += step) {
+      const x = xForLocal(i);
+      if (x < padLeft + 24 || x > width - padRight - 24) continue;
+      if (list.length > 0 && x - list[list.length - 1].x < minPxGap) continue;
       list.push({
         idx: i,
+        x,
         label: formatCandleTime(view.slice[i].time, report.timeframe),
       });
     }
     return list;
-  }, [view.slice, view.count, report.timeframe]);
+  }, [view.slice, view.count, view.leftIndex, view.sliceStart, stepX, isCompactWidth, padLeft, padRight, width, report.timeframe]);
 
   const hoveredCandle =
     hoverIdx !== null && hoverIdx >= 0 && hoverIdx < view.count ? view.slice[hoverIdx] : null;
@@ -280,14 +359,113 @@ export function SmcStructureChart({
     yForPrice(report.bias === 'BEARISH' ? dr.oteShortLow : dr.oteLongLow),
   );
 
-  const handleMouseMove = (e: React.MouseEvent<SVGSVGElement>) => {
+  const updateHoverFromClientX = (clientX: number, rect: DOMRect) => {
     if (view.count === 0) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const scaleX = width / rect.width;
-    const x = (e.clientX - rect.left) * scaleX - padLeft;
-    const idx = Math.floor(x / stepX);
-    if (idx >= 0 && idx < view.count) setHoverIdx(idx);
+    const scaleX = width / Math.max(1, rect.width);
+    const svgX = (clientX - rect.left) * scaleX;
+    if (svgX < padLeft || svgX > width - padRight) {
+      setHoverIdx(null);
+      return;
+    }
+    const globalIdx = Math.floor(view.leftIndex + (svgX - padLeft) / stepX);
+    const localIdx = globalIdx - view.sliceStart;
+    if (localIdx >= 0 && localIdx < view.count) setHoverIdx(localIdx);
     else setHoverIdx(null);
+  };
+
+  const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
+    const isTouch = e.pointerType === 'touch';
+    const rect = e.currentTarget.getBoundingClientRect();
+    const scaleX = width / Math.max(1, rect.width);
+    const svgX = (e.clientX - rect.left) * scaleX;
+
+    pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    if (pointersRef.current.size === 2) {
+      const pts = Array.from(pointersRef.current.values());
+      lastPinchDistRef.current = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      dragModeRef.current = 'pinch';
+      setIsDragging(true);
+      e.currentTarget.setPointerCapture(e.pointerId);
+      return;
+    }
+
+    if (svgX >= width - padRight && (!isTouch || freeMove)) {
+      dragModeRef.current = 'yscale';
+      setIsDragging(true);
+      e.currentTarget.setPointerCapture(e.pointerId);
+      return;
+    }
+
+    if (!isTouch || freeMove) {
+      dragModeRef.current = 'pan';
+      setIsDragging(true);
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } else {
+      updateHoverFromClientX(e.clientX, rect);
+    }
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const prevPt = pointersRef.current.get(e.pointerId);
+    if (prevPt) {
+      pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+
+    if (dragModeRef.current === 'pinch' && pointersRef.current.size >= 2) {
+      const pts = Array.from(pointersRef.current.values());
+      const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      const prevDist = lastPinchDistRef.current;
+      if (prevDist && dist > 8) {
+        const midX = (pts[0].x + pts[1].x) / 2;
+        const relX = (midX - rect.left) / Math.max(1, rect.width);
+        const anchorFrac = Math.max(
+          0,
+          Math.min(1, (relX * width - padLeft) / Math.max(1, plotW)),
+        );
+        const factor = prevDist / dist;
+        setViewport((prev) => zoomViewportX(prev, candles.length, factor, anchorFrac));
+      }
+      lastPinchDistRef.current = dist;
+      return;
+    }
+
+    if (dragModeRef.current === 'yscale' && prevPt) {
+      const dy = e.clientY - prevPt.y;
+      if (dy !== 0) {
+        setViewport((prev) => zoomViewportY(prev, dy > 0 ? 0.985 : 1.015));
+      }
+      return;
+    }
+
+    if (dragModeRef.current === 'pan' && prevPt) {
+      const dx = e.clientX - prevPt.x;
+      const dy = e.clientY - prevPt.y;
+      const renderedPlotW = Math.max(1, rect.width * (plotW / width));
+      const renderedPlotH = Math.max(1, rect.height * (plotH / height));
+      const allowY = freeMove || e.shiftKey;
+      setViewport((prev) =>
+        panViewport(prev, candles.length, dx, dy, renderedPlotW, renderedPlotH, allowY),
+      );
+      return;
+    }
+
+    updateHoverFromClientX(e.clientX, rect);
+  };
+
+  const handlePointerUpOrCancel = (e: React.PointerEvent<SVGSVGElement>) => {
+    pointersRef.current.delete(e.pointerId);
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    if (pointersRef.current.size < 2) lastPinchDistRef.current = null;
+    if (pointersRef.current.size === 0) {
+      dragModeRef.current = 'none';
+      setIsDragging(false);
+    } else if (pointersRef.current.size === 1) {
+      dragModeRef.current = freeMove ? 'pan' : 'none';
+    }
   };
 
   const layerButtons: Array<{ key: keyof LayerState; label: string; dotClass: string }> = [
@@ -421,17 +599,119 @@ export function SmcStructureChart({
         </div>
       </div>
 
+      {/* Free Move & Zoom Toolbar */}
+      <div className="px-3 sm:px-4 py-1.5 border-b border-slate-100 dark:border-slate-800/60 bg-slate-50/40 dark:bg-[#0C1320] flex flex-wrap items-center justify-between gap-1.5 sm:gap-2 text-[11px]">
+        <div className="flex flex-wrap items-center gap-1.5 w-full sm:w-auto justify-between sm:justify-start">
+          <button
+            type="button"
+            aria-pressed={freeMove}
+            onClick={() => setFreeMove((v) => !v)}
+            className={`inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded border font-medium transition-colors whitespace-nowrap touch-manipulation ${
+              freeMove
+                ? 'border-amber-500/70 bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-slate-400'
+            }`}
+          >
+            <Move className="w-3 h-3" aria-hidden="true" />
+            <span className="sm:hidden">{freeMove ? 'Free ON' : 'Free Move'}</span>
+            <span className="hidden sm:inline">{freeMove ? 'Free Move ON' : 'Free Move'}</span>
+          </button>
+
+          <div
+            className="inline-flex items-center rounded border border-slate-200 dark:border-slate-700 overflow-hidden bg-white dark:bg-[#0B111C]"
+            role="group"
+            aria-label="Chart zoom controls"
+          >
+            <button
+              type="button"
+              onClick={() => setViewport((prev) => zoomViewportX(prev, candles.length, 1.25, 0.85))}
+              aria-label="Zoom out chart"
+              title="Zoom Out"
+              className="px-1.5 sm:px-2 py-1 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors touch-manipulation"
+            >
+              <ZoomOut className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+            <span className="px-1.5 sm:px-2 py-1 border-x border-slate-200 dark:border-slate-700 font-mono-num text-[10.5px] text-slate-600 dark:text-slate-300 whitespace-nowrap">
+              {Math.round(viewport.visibleCount)} bars
+            </span>
+            <button
+              type="button"
+              onClick={() => setViewport((prev) => zoomViewportX(prev, candles.length, 0.8, 0.85))}
+              aria-label="Zoom in chart"
+              title="Zoom In"
+              className="px-1.5 sm:px-2 py-1 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors touch-manipulation"
+            >
+              <ZoomIn className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          </div>
+
+          <div className="inline-flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={resetViewport}
+              disabled={!viewModified}
+              aria-label="Reset chart zoom and position"
+              className="inline-flex items-center gap-1 px-1.5 sm:px-2 py-1 rounded border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-slate-400 transition-colors disabled:opacity-40 whitespace-nowrap touch-manipulation"
+            >
+              <RotateCcw className="w-3 h-3" aria-hidden="true" />
+              <span className="hidden sm:inline">Reset</span>
+            </button>
+
+            <button
+              type="button"
+              aria-pressed={tallMode}
+              onClick={() => setTallMode((v) => !v)}
+              aria-label={tallMode ? 'Compact chart height' : 'Expand chart height'}
+              className={`inline-flex items-center gap-1 px-1.5 sm:px-2 py-1 rounded border font-medium transition-colors whitespace-nowrap touch-manipulation ${
+                tallMode
+                  ? 'border-blue-500/60 bg-blue-500/15 text-blue-700 dark:text-blue-300'
+                  : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-slate-400'
+              }`}
+            >
+              {tallMode ? (
+                <Minimize2 className="w-3 h-3" aria-hidden="true" />
+              ) : (
+                <Maximize2 className="w-3 h-3" aria-hidden="true" />
+              )}
+              <span className="hidden sm:inline">{tallMode ? 'Compact' : 'Tall'}</span>
+            </button>
+          </div>
+        </div>
+
+        <span className="text-[10.5px] text-slate-500 dark:text-slate-400 hidden lg:inline">
+          {freeMove
+            ? 'Drag anywhere to pan X/Y · Scroll to zoom · Drag price axis for Y-zoom'
+            : 'Drag to pan X · Pinch or click Free Move for full X/Y pan · Double-click to reset'}
+        </span>
+      </div>
+
       {/* Responsive SVG Canvas */}
-      <div className="w-full overflow-hidden select-none">
+      <div ref={containerRef} className="w-full overflow-hidden select-none">
         <svg
+          ref={svgRef}
           viewBox={`0 0 ${width} ${height}`}
-          className="w-full h-auto block"
-          onMouseMove={handleMouseMove}
-          onMouseLeave={() => setHoverIdx(null)}
+          style={{ touchAction: freeMove ? 'none' : 'pan-y pinch-zoom' }}
+          className={`w-full h-auto block ${
+            isDragging ? 'cursor-grabbing' : freeMove ? 'cursor-grab' : 'cursor-crosshair'
+          }`}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUpOrCancel}
+          onPointerCancel={handlePointerUpOrCancel}
+          onPointerLeave={() => {
+            if (dragModeRef.current === 'none') setHoverIdx(null);
+          }}
+          onDoubleClick={resetViewport}
           role="img"
           aria-label={`Smart Money Concept candlestick chart for ${report.symbol} showing structure breaks, order blocks, fair value gaps, and liquidity zones`}
         >
-          {/* Grid lines */}
+          <defs>
+            <clipPath id={clipId}>
+              <rect x={padLeft} y={padTop} width={plotW} height={plotH} />
+            </clipPath>
+          </defs>
+
+          {/* Grid lines & Price Axis */}
           {ticks.map((t, i) => (
             <g key={i}>
               <line
@@ -453,6 +733,9 @@ export function SmcStructureChart({
               </text>
             </g>
           ))}
+
+          {/* Clipped Plot Contents (pan/zoom never bleed onto axes) */}
+          <g clipPath={`url(#${clipId})`}>
 
           {/* Monk Killzones (NY / London / Asia) & True Day Open (NY Midnight Open) */}
           {monkReport && layers.killzones && (
@@ -1302,16 +1585,19 @@ export function SmcStructureChart({
             </g>
           )}
 
-          {/* Current Live Price Line + Axis Tag */}
+          {/* Current Live Price Line (clipped) */}
           <line
             x1={padLeft}
             x2={width - padRight}
-            y1={currentY}
-            y2={currentY}
+            y1={yForPrice(report.currentPrice)}
+            y2={yForPrice(report.currentPrice)}
             stroke={report.bias === 'BEARISH' ? bearColor : bullColor}
             strokeWidth={1.1}
             strokeDasharray="3 3"
           />
+          </g>{/* End Clipped Plot Contents */}
+
+          {/* Current Live Price Axis Tag */}
           <rect
             x={width - padRight + 2}
             y={currentY - 9}
@@ -1321,11 +1607,11 @@ export function SmcStructureChart({
             fill={report.bias === 'BEARISH' ? bearColor : bullColor}
           />
           <text
-            x={width - padRight + 40}
+            x={width - padRight + (padRight - 2) / 2}
             y={currentY + 3.5}
             textAnchor="middle"
             fill="#FFFFFF"
-            fontSize="10"
+            fontSize={isCompactWidth ? '9.5' : '10'}
             fontWeight="600"
             fontFamily="IBM Plex Mono, monospace"
           >
@@ -1336,11 +1622,11 @@ export function SmcStructureChart({
           {timeTicks.map((t) => (
             <text
               key={t.idx}
-              x={xForLocal(t.idx)}
+              x={t.x}
               y={height - 11}
               textAnchor="middle"
               fill={axisText}
-              fontSize="10"
+              fontSize={isCompactWidth ? '9.5' : '10'}
               fontFamily="IBM Plex Mono, monospace"
             >
               {t.label}
@@ -1349,7 +1635,7 @@ export function SmcStructureChart({
 
           {/* Interactive Hover Crosshair */}
           {hoverIdx !== null && hoveredCandle && (
-            <g pointerEvents="none">
+            <g pointerEvents="none" clipPath={`url(#${clipId})`}>
               <line
                 x1={xForLocal(hoverIdx)}
                 x2={xForLocal(hoverIdx)}
