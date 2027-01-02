@@ -1,0 +1,1094 @@
+//@version=6
+// This Pine Script® code is subject to the terms of the Mozilla Public License 2.0 at https://mozilla.org/MPL/2.0/
+// © Monk_Trading
+indicator("Monk ICT Masterpiece | Locked Fib",shorttitle="Monk Lock",overlay=true,max_lines_count=500,max_labels_count=500,max_boxes_count=500,max_bars_back=3000)
+inputDisplay = display.all - display.status_line
+zoneLife = 120
+// Settings - Anchor & Mode
+
+ancGroup   = 'Anchor & Mode Settings'
+useAnchor  = input.bool(true, 'Enable Anchor Mode', group = ancGroup, tooltip = 'Swings and sweeps start at the anchor. EMAs and volatility use earlier chart bars to warm up.')
+anchorTime = input.time(timestamp("01 Jan 2026 00:00 +0000"), 'Anchor Start Point (Click Swing on Chart)', confirm = true, group = ancGroup)
+showAncLn  = input.bool(true, 'Show Anchor Vertical Line', group = ancGroup, inline = 'anc')
+cAncLn     = input.color(color.new(#ff9800, 20), '', group = ancGroup, inline = 'anc')
+i_mode     = input.string('Historical', title = 'Display Mode', options = ['Present', 'Historical'], group = ancGroup)
+
+// Settings - ICT Anchored Market Structures (ST / IT / LT)
+//---------------------------------------------------------------------------------------------------------------------
+stGroup            = 'Short Term Structures (ST)'
+stSwings           = input.string('ST(H/L)', 'Swings', options = ['⦁', 'ST(H/L)', 'Disabled'], inline = 'ST1', group = stGroup, display = inputDisplay)
+stSwingsSZ         = input.string('Tiny', 'Size', options = ['Tiny', 'Small', 'Normal', 'Large'], inline = 'ST1', group = stGroup, display = inputDisplay)
+stMarketStructures = input.bool(true, 'Market Structures', group = stGroup)
+stMSSweepT         = input.string('Enabled', '  Market Structure Validation', options = ['Enabled', 'Disabled'], group = stGroup, display = inputDisplay)
+stMSSweep          = stMSSweepT == 'Enabled'
+stMSTextT          = input.string('Enabled', '  Market Structure Labels', options = ['Enabled', 'Disabled'], group = stGroup, display = inputDisplay)
+stMSText           = stMSTextT == 'Enabled'
+stMSLineStyle      = input.string('Dotted', '  Line Style', options = ['Solid', 'Dashed', 'Dotted'], group = stGroup, inline = 'STLN', display = inputDisplay)
+stMSLineWidth      = input.int(1, 'Width', minval = 1, group = stGroup, inline = 'STLN', display = inputDisplay)
+stBullMSColor      = input.color(#089981, 'Swing and Line Colors, Bullish', group = stGroup, inline = 'STMS')
+stBearMSColor      = input.color(#f23645, 'Bearish', group = stGroup, inline = 'STMS')
+
+itGroup            = 'Intermediate Term Structures (IT)'
+itSwings           = input.string('IT(H/L)', 'Swings', options = ['◈', '△▽', 'IT(H/L)', 'Disabled'], inline = 'IT1', group = itGroup, display = inputDisplay)
+itSwingsSZ         = input.string('Small', 'Size', options = ['Tiny', 'Small', 'Normal', 'Large'], inline = 'IT1', group = itGroup, display = inputDisplay)
+itMarketStructures = input.bool(true, 'Market Structures', group = itGroup)
+itMSSweepT         = input.string('Enabled', '  Market Structure Validation', options = ['Enabled', 'Disabled'], group = itGroup, display = inputDisplay)
+itMSSweep          = itMSSweepT == 'Enabled'
+itMSTextT          = input.string('Enabled', '  Market Structure Labels', options = ['Enabled', 'Disabled'], group = itGroup, display = inputDisplay)
+itMSText           = itMSTextT == 'Enabled'
+itMSLineStyle      = input.string('Dashed', '  Line Style', options = ['Solid', 'Dashed', 'Dotted'], group = itGroup, inline = 'ITLN', display = inputDisplay)
+itMSLineWidth      = input.int(1, 'Width', minval = 1, group = itGroup, inline = 'ITLN', display = inputDisplay)
+itBullMSColor      = input.color(#089981, 'Swing and Line Colors, Bullish', group = itGroup, inline = 'ITMS')
+itBearMSColor      = input.color(#f23645, 'Bearish', group = itGroup, inline = 'ITMS')
+
+ltGroup            = 'Long Term Structures (LT)'
+ltSwings           = input.string('LT(H/L)', 'Swings', options = ['◉', '▲▼', 'LT(H/L)', 'Disabled'], inline = 'LT1', group = ltGroup, display = inputDisplay)
+ltSwingsSZ         = input.string('Small', 'Size', options = ['Tiny', 'Small', 'Normal', 'Large'], inline = 'LT1', group = ltGroup, display = inputDisplay)
+ltMarketStructures = input.bool(true, 'Market Structures', group = ltGroup)
+ltMSSweepT         = input.string('Enabled', '  Market Structure Validation', options = ['Enabled', 'Disabled'], group = ltGroup, display = inputDisplay)
+ltMSSweep          = ltMSSweepT == 'Enabled'
+ltMSTextT          = input.string('Enabled', '  Market Structure Labels', options = ['Enabled', 'Disabled'], group = ltGroup, display = inputDisplay)
+ltMSText           = ltMSTextT == 'Enabled'
+ltMSLineStyle      = input.string('Solid', '  Line Style', options = ['Solid', 'Dashed', 'Dotted'], group = ltGroup, inline = 'LTLN', display = inputDisplay)
+ltMSLineWidth      = input.int(1, 'Width', minval = 1, group = ltGroup, inline = 'LTLN', display = inputDisplay)
+ltBullMSColor      = input.color(#089981, 'Swing and Line Colors, Bullish', group = ltGroup, inline = 'LTMS')
+ltBearMSColor      = input.color(#f23645, 'Bearish', group = ltGroup, inline = 'LTMS')
+
+//---------------------------------------------------------------------------------------------------------------------
+// Settings - Order Blocks & Liquidity (Dynamic Structure)
+//---------------------------------------------------------------------------------------------------------------------
+obGroup    = 'Order Blocks (Dynamic Structure)'
+showOB     = input.bool(true, title = 'Show Order Blocks', group = obGroup)
+obTier     = input.string('Short Term (ST)', title = 'Anchor OB to Swing Tier', options = ['Short Term (ST)', 'Intermediate Term (IT)', 'Long Term (LT)'], group = obGroup)
+showBull   = input.int(2, title = 'Show Last Bullish OB', group = obGroup, minval = 0, maxval = 40)
+showBear   = input.int(2, title = 'Show Last Bearish OB', group = obGroup, minval = 0, maxval = 40)
+useBody    = input.bool(true, title = 'Use Candle Body', group = obGroup)
+bullCss    = input.color(color.new(#3e89fa, 0), title = 'Bullish OB  ', group = obGroup, inline = 'bullcss')
+bullBrkCss = input.color(color.new(#4785f9, 85), title = 'Bullish Break  ', group = obGroup, inline = 'bullcss')
+bearCss    = input.color(color.new(#FF3131, 0), title = 'Bearish OB', group = obGroup, inline = 'bearcss')
+bearBrkCss = input.color(color.new(#f9ff57, 85), title = 'Bearish Break', group = obGroup, inline = 'bearcss')
+showLabels = input.bool(false, title = 'Show Historical Polarity Changes', group = obGroup)
+
+liqGroup   = 'Liquidity (Dynamic Structure)'
+showLq     = input.bool(true, title = 'Show Liquidity', group = liqGroup)
+liqTier    = input.string('Short Term (ST)', title = 'Anchor Liquidity to Swing Tier', options = ['Short Term (ST)', 'Intermediate Term (IT)', 'Long Term (LT)'], group = liqGroup)
+liqDivisor = 10 / input.float(4, title = 'Margin', group = liqGroup, step = 0.1, minval = 2, maxval = 7)
+visLiq     = input.int(2, title = '# Visible Liq. boxes', group = liqGroup, minval = 1, maxval = 50, tooltip = 'In the same direction')
+cLIQ_B     = input.color(color.new(#fa451c, 0), title = 'Buyside Liquidity  ', group = liqGroup)
+cLIQ_S     = input.color(color.new(#1ce4fa, 0), title = 'Sellside Liquidity', group = liqGroup)
+
+//---------------------------------------------------------------------------------------------------------------------
+// Settings - Fair Value Gaps with Dynamic Polarity Flip (FVG -> IFVG)
+//---------------------------------------------------------------------------------------------------------------------
+fvgGroup   = 'Fair Value Gaps (FVG -> IFVG Polarity Flip)'
+shwFVG     = input.bool(true, title = 'Show gap boxes', group = fvgGroup)
+fvgFlip    = input.bool(true, title = 'Flip FVG to IFVG on Break (Polarity Change)', group = fvgGroup, tooltip = 'Jab FVG break hoga, wo delete hone ke bajaye IFVG (Inversion FVG) mein convert ho jayega.')
+i_BPR      = input.bool(false, title = 'Show BPR instead of FVG/IFVG', group = fvgGroup)
+visBxs     = input.int(5, title = '# Visible FVGs / IFVGs', group = fvgGroup, minval = 1, maxval = 25, tooltip = 'In the same direction')
+cFVGbl     = input.color(color.new(#00e676, 0), title = 'Bullish FVG  ', group = fvgGroup, inline = 'FVGbl')
+cFVGblBR   = input.color(color.new(#ff9800, 0), title = 'Flip -> Bear IFVG', group = fvgGroup, inline = 'FVGbl')
+cFVGbr     = input.color(color.new(#ff5252, 0), title = 'Bearish FVG ', group = fvgGroup, inline = 'FVGbr')
+cFVGbrBR   = input.color(color.new(#00bcd4, 0), title = 'Flip -> Bull IFVG', group = fvgGroup, inline = 'FVGbr')
+
+//---------------------------------------------------------------------------------------------------------------------
+// Settings - Auto-Fibonacci
+//---------------------------------------------------------------------------------------------------------------------
+fibGroup     = 'Locked Fibonacci'
+iFib = input.string('Smart Absolute Extreme', 'Fib mode', options=['Smart Absolute Extreme','LT (LTH-LTL)'],group=fibGroup)
+invertFib = input.bool(false, "Invert Fibonacci",group=fibGroup)
+negExt = input.float(-1.616, 'Negative extension', options=[-1.616,-1.618], group=fibGroup)
+guardMS = input.bool(true, 'Filter internal BoS / CHoCH', group=fibGroup, tooltip='Once a range exists, upward breaks require a test of the upper edge and downward breaks require a test of the lower edge. Swing detection continues.')
+var float lockH = na
+var float lockL = na
+var int lockHX = na
+var int lockLX = na
+var int lockedAt = na
+float lockSpan = lockH-lockL
+float upperExt = lockH+lockSpan*((lockHX>lockLX)!=invertFib ? -negExt : 0.618)
+float lowerExt = lockL-lockSpan*((lockHX>lockLX)!=invertFib ? 0.618 : -negExt)
+bool allowHigh = not guardMS or na(lockH) or (low<=lockH and high>=lockH) or (low<=upperExt and high>=upperExt)
+bool allowLow = not guardMS or na(lockL) or (low<=lockL and high>=lockL) or (low<=lowerExt and high>=lowerExt)
+showFibLbl   = input.bool(true, title = 'Show Fibonacci Level & Price Labels', group = fibGroup)
+fibLblSz     = input.string('Tiny', title = 'Fibonacci Label Size', options = ['Tiny', 'Small', 'Normal', 'Large'], group = fibGroup)
+fibLineStyle = input.string('Solid', title = 'Fib Line Style', options = ['Solid', 'Dashed', 'Dotted'], group = fibGroup, inline = 'fStyle')
+fibLineWd    = input.int(1, title = 'Width', minval = 1, maxval = 5, group = fibGroup, inline = 'fStyle')
+cFib0_1      = input.color(color.new(color.silver, 25), title = '0 & 1', group = fibGroup, inline = 'fCol1')
+cFibEq       = input.color(color.new(color.green, 15), title = '0.500', group = fibGroup, inline = 'fCol1')
+cFibOte      = input.color(color.new(#00e676, 15), title = 'OTE', group = fibGroup, inline = 'fCol2')
+cFibRest     = input.color(color.new(color.orange, 25), title = 'Others', group = fibGroup, inline = 'fCol2')
+iExt         = input.bool(false, title = 'Extend Fib Lines Right', group = fibGroup)
+
+fibVisGroup = 'Fib Visibility'
+showFib0     = input.bool(true, '0.000', group = fibVisGroup, inline = 'fv1')
+showFib0236  = input.bool(true, '0.236', group = fibVisGroup, inline = 'fv1')
+showFib0382  = input.bool(true, '0.382', group = fibVisGroup, inline = 'fv1')
+showFib0500  = input.bool(true, '0.500 (EQ)', group = fibVisGroup, inline = 'fv2')
+showFib0618  = input.bool(true, '0.618 (OTE)', group = fibVisGroup, inline = 'fv2')
+showFib0786  = input.bool(true, '0.786 (OTE)', group = fibVisGroup, inline = 'fv2')
+showFib1     = input.bool(true, '1.000', group = fibVisGroup, inline = 'fv3')
+showFib1618  = input.bool(true, '1.618', group = fibVisGroup, inline = 'fv3')
+showFibM1618 = input.bool(true, 'Negative extension', group = fibVisGroup, inline = 'fv3')
+showFibDiag  = input.bool(true, 'Diagonal line', group = fibVisGroup, inline = 'fv4')
+showFibVert  = input.bool(true, 'Vertical line', group = fibVisGroup, inline = 'fv4')
+
+//---------------------------------------------------------------------------------------------------------------------
+// Settings - Displacement, VI, Killzones & True Day Open
+//---------------------------------------------------------------------------------------------------------------------
+sDispl     = input.bool(false, title = 'Show Displacement', group = 'Displacement & Volume Imbalance')
+sVimbl     = input.bool(true, title = 'VI', group = 'Displacement & Volume Imbalance', inline = 'VI')
+visVim     = input.int(2, title = '   # Visible VIs  ', group = 'Displacement & Volume Imbalance', inline = 'VI', minval = 2, maxval = 100)
+cVimbl     = input.color(color.new(#06b2d0, 0), title = '', group = 'Displacement & Volume Imbalance', inline = 'VI')
+
+kzGroup    = 'Killzones | New York clock'
+nyZone = input.string('UTC-4', 'Session clock', options = ['America/New_York', 'UTC-4'], group = kzGroup, tooltip = 'New York follows daylight saving. UTC-4 keeps the fixed clock used in v3.1.')
+showKZ     = input.bool(true, title = 'Show killzone ranges', group = kzGroup)
+kzLblSz    = input.string('Tiny', title = 'Session Label Size', options = ['Tiny', 'Small', 'Normal', 'Large'], group = kzGroup)
+showNy     = input.bool(true, title = 'NY Open     ', inline = 'ny', group = kzGroup)
+nySess     = input.session('0700-1000', '', inline = 'ny', group = kzGroup)
+nyCss      = input.color(color.new(#ff5d00, 0), title = '', inline = 'ny', group = kzGroup)
+
+showLdno   = input.bool(true, title = 'London Open ', inline = 'lo', group = kzGroup)
+ldnoSess   = input.session('0200-0500', '', inline = 'lo', group = kzGroup)
+ldnoCss    = input.color(color.new(#00bcd4, 0), title = '', inline = 'lo', group = kzGroup)
+
+showLdnc   = input.bool(true, title = 'London Close', inline = 'lc', group = kzGroup)
+ldncSess   = input.session('1000-1200', '', inline = 'lc', group = kzGroup)
+ldncCss    = input.color(color.new(#2157f3, 0), title = '', inline = 'lc', group = kzGroup)
+
+showAsia   = input.bool(true, title = 'Asian       ', inline = 'as', group = kzGroup)
+asiaSess   = input.session('2000-0000', '', inline = 'as', group = kzGroup)
+asiaCss    = input.color(color.new(#e91e63, 0), title = '', inline = 'as', group = kzGroup)
+
+tdoGroup = 'True Day Open (NY Midnight)'
+showTDO  = input.bool(true, title = 'Show NY Midnight Open', group = tdoGroup)
+cTDO     = input.color(color.new(color.gray, 30), title = 'Line Color', group = tdoGroup)
+
+//---------------------------------------------------------------------------------------------------------------------
+// User Defined Types
+//---------------------------------------------------------------------------------------------------------------------
+type ICTMS
+    float lastPrice
+    float midPrice
+    float prevPrice
+    int   lastIndex
+    int   midIndex
+    int   prevIndex
+    label lastLabel
+    label midLabel
+    label prevLabel
+    bool  isCrossed = false
+    bool  isConfirmed = false
+    bool  sweptOnce = false
+    int   knownAt = na
+    line  msLine
+    box   msLabel
+    box   swpBox
+
+type MS
+    int direction = 0
+    int breakBar = na
+    bool shift = false
+
+type ZZ
+    array<int> d
+    array<int> x
+    array<float> y
+    array<bool> b
+
+type _2ln_lb
+    line  l1
+    line  l2
+    label lb
+
+type liq
+    float top
+    float btm
+    float price
+    int startBar
+    int updated
+    int born
+    bool touched = false
+    int ended = na
+
+type ob
+    float top       = na
+    float btm       = na
+    int   loc       = na
+    bool  breaker   = false
+    int   break_loc = na
+    int   changed = na
+    int   created = na
+
+type swing
+    float y       = na
+    int   x       = na
+    bool  crossed = false
+
+type FVG
+    float top
+    float btm
+    int pos
+    int startBar
+    int changed
+    int born
+    int ended = na
+    bool isInverted = false
+    bool touched = false
+
+type SessionBurger
+    line     topLn
+    line     btmLn
+    linefill fillObj
+    label    lbl
+    float    maxH
+    float    minL
+    int      startBar
+    bool     active = false
+
+//---------------------------------------------------------------------------------------------------------------------
+// Generic Variables & Series
+//---------------------------------------------------------------------------------------------------------------------
+n             = bar_index
+tf_msec       = int(timeframe.in_seconds(timeframe.period) * 1000)
+maxSize       = 50
+atr           = ta.atr(10)
+sweepATR      = ta.atr(17)
+perc_Body     = 0.36
+zoneDepth     = 8
+
+isAnchored    = not useAnchor or time >= anchorTime
+per           = (i_mode == 'Present' ? last_bar_index - bar_index <= 500 : true) and isAnchored
+fibXloc = xloc.bar_index
+ext           = iExt ? extend.right : extend.none
+mx            = math.max(close, open)
+mn            = math.min(close, open)
+body          = math.abs(close - open)
+meanBody      = ta.sma(body, 10)
+obMax         = useBody ? mx : high
+obMin         = useBody ? mn : low
+blBrkConf     = 0
+brBrkConf     = 0
+// Anchor and persistent drawing state
+//---------------------------------------------------------------------------------------------------------------------
+var line anchorVLine = na
+var label anchorVLbl = na
+if useAnchor and showAncLn and isAnchored and (barstate.isfirst or not isAnchored[1])
+    anchorVLine := line.new(bar_index, low, bar_index, high + math.max(syminfo.mintick, nz(atr, high - low)), extend = extend.both, color = cAncLn, style = line.style_dashed, width = 2, force_overlay = true)
+    anchorVLbl  := label.new(bar_index, high + math.max(syminfo.mintick, nz(atr, high - low)), '⚓ ANCHOR START', color = color(na), textcolor = cAncLn, style = label.style_label_down, size = size.small, force_overlay = true)
+
+var array<_2ln_lb> Vimbal    = array.new<_2ln_lb>()
+var array<liq> b_liq_B       = array.new<liq>()
+var array<liq> b_liq_S       = array.new<liq>()
+var array<ob> bullish_ob     = array.new<ob>()
+var array<ob> bearish_ob     = array.new<ob>()
+var array<FVG> bFVG_UP       = array.new<FVG>()
+var array<FVG> bFVG_DN       = array.new<FVG>()
+var array<FVG> bBPR_UP       = array.new<FVG>()
+var array<FVG> bBPR_DN       = array.new<FVG>()
+
+var ZZ aZZ = ZZ.new(array.new_int(maxSize, 0), array.new_int(maxSize, 0), array.new_float(maxSize, na), array.new_bool(maxSize, false))
+
+// Slots 0..8 are horizontal levels. Slots 9 and 10 are the diagonal and vertical guides.
+var array<line> fibLines     = array.new_line(11, na)
+var array<label> fibLabels   = array.new_label(9, na)
+var array<float> fibRatios   = array.from(0.0, 0.236, 0.382, 0.500, 0.618, 0.786, 1.0, 1.618, negExt)
+var array<string> fibTexts   = array.from('0.000', '0.236', '0.382', '0.500 (EQ)', '0.618 (OTE)', '0.786 (OTE)', '1.000', '1.618', str.tostring(negExt,'0.000'))
+var array<bool> fibEnabled   = array.from(showFib0, showFib0236, showFib0382, showFib0500, showFib0618, showFib0786, showFib1, showFib1618, showFibM1618)
+var array<color> fibColors   = array.from(cFib0_1, cFibRest, cFibRest, cFibEq, cFibOte, cFibOte, cFib0_1, cFibRest, cFibRest)
+
+//---------------------------------------------------------------------------------------------------------------------
+// Functions / Methods
+//---------------------------------------------------------------------------------------------------------------------
+textSize(sizeInText) =>
+    switch sizeInText
+        'Tiny'   => size.tiny
+        'Small'  => size.small
+        'Normal' => size.normal
+        => size.large
+
+lineStyle(styleInText) =>
+    switch styleInText
+        'Solid'  => line.style_solid
+        'Dotted' => line.style_dotted
+        => line.style_dashed
+
+// Allocate drawings only for visible levels. Delete obsolete drawings when the source becomes unavailable.
+updateFibLine(int slot, bool visible, int xa, float ya, int xb, float yb, string extension, color col, string sty, int wd) =>
+    line ln = array.get(fibLines, slot)
+    if visible
+        if na(ln) or not array.includes(line.all, ln)
+            ln := line.new(xa, ya, xb, yb, xloc = fibXloc, extend = extension, color = col, style = lineStyle(sty), width = wd, force_overlay = true)
+            array.set(fibLines, slot, ln)
+        else
+            if ln.get_x1() != xa or ln.get_y1() != ya
+                line.set_xy1(ln, xa, ya)
+            if ln.get_x2() != xb or ln.get_y2() != yb
+                line.set_xy2(ln, xb, yb)
+    else if not na(ln)
+        line.delete(ln)
+        array.set(fibLines, slot, na)
+    true
+
+updateFibLabel(int slot, bool visible, int x, float y, color col) =>
+    label lb = array.get(fibLabels, slot)
+    if visible and showFibLbl
+        txt = array.get(fibTexts, slot) + ' (' + str.tostring(y, format.mintick) + ')'
+        if na(lb) or not array.includes(label.all, lb)
+            lb := label.new(x, y, txt, xloc = fibXloc, style = label.style_label_left, color = color(na), textcolor = col, size = textSize(fibLblSz), force_overlay = true)
+            array.set(fibLabels, slot, lb)
+        else
+            if lb.get_x() != x or lb.get_y() != y
+                label.set_xy(lb, x, y)
+            if lb.get_text() != txt
+                label.set_text(lb, txt)
+    else if not na(lb)
+        label.delete(lb)
+        array.set(fibLabels, slot, na)
+    true
+// One request for each visible zone. Bar-number and timestamp drawings never share IDs.
+// The last historical close seeds the IDs before rollback begins on the open candle.
+drawFrame = barstate.islastconfirmedhistory or barstate.islast
+
+type ZoneSpec
+    int uid
+    int paint
+    int xStart
+    float ceiling
+    int xEnd
+    float floorPrice
+    string caption
+    color ink
+    color shade
+    color rim
+    string stroke
+    string vAlign
+    float guidePrice = na
+    color guideColor = na
+
+type ZoneView
+    int uid = -1
+    int paint = -1
+    box area = na
+    line guide = na
+
+var array<ZoneSpec> barZones = array.new<ZoneSpec>()
+var array<ZoneSpec> timeZones = array.new<ZoneSpec>()
+var array<ZoneView> barViews = array.new<ZoneView>()
+var array<ZoneView> timeViews = array.new<ZoneView>()
+
+// Paint state changes only on a touch, inversion, invalidation or change of owner.
+// Restore an ID only if it has aged out of TradingView's drawing allowance.
+method syncZone(ZoneView view, ZoneSpec z, bool useClock) =>
+    box b = view.area
+    bool newOwner = view.uid != z.uid
+    bool restyle = newOwner or view.paint != z.paint
+    if na(b) or not array.includes(box.all, b)
+        view.area := box.new(z.xStart, z.ceiling, z.xEnd, z.floorPrice, xloc = useClock ? xloc.bar_time : xloc.bar_index, border_color = z.rim, border_style = z.stroke, bgcolor = z.shade, text = z.caption, text_color = z.ink, text_size = size.normal, text_halign = text.align_right, text_valign = z.vAlign, force_overlay = true)
+    else
+        if b.get_left() != z.xStart
+            b.set_left(z.xStart)
+        if b.get_top() != z.ceiling
+            b.set_top(z.ceiling)
+        if b.get_right() != z.xEnd
+            b.set_right(z.xEnd)
+        if b.get_bottom() != z.floorPrice
+            b.set_bottom(z.floorPrice)
+        if restyle
+            b.set_text(z.caption)
+            b.set_text_color(z.ink)
+            b.set_text_valign(z.vAlign)
+            b.set_border_color(z.rim)
+            b.set_border_style(z.stroke)
+            b.set_bgcolor(z.shade)
+    line ray = view.guide
+    if not na(z.guidePrice)
+        if na(ray) or not array.includes(line.all, ray)
+            view.guide := line.new(z.xStart, z.guidePrice, z.xEnd, z.guidePrice, color = z.guideColor, force_overlay = true)
+        else
+            if ray.get_x1() != z.xStart or ray.get_y1() != z.guidePrice
+                ray.set_xy1(z.xStart, z.guidePrice)
+            if ray.get_x2() != z.xEnd or ray.get_y2() != z.guidePrice
+                ray.set_xy2(z.xEnd, z.guidePrice)
+            if newOwner
+                ray.set_color(z.guideColor)
+    else if not na(ray)
+        line.delete(ray)
+        view.guide := na
+    view.uid := z.uid
+    view.paint := z.paint
+    true
+
+// Match by the creation bar and zone family, never by a moving array rank.
+// Reuse a retired handle for a new zone. Delete only surplus handles.
+syncLayer(array<ZoneSpec> jobs, array<ZoneView> views, bool useClock) =>
+    array<int> wanted = array.new_int()
+    array<ZoneView> spare = array.new<ZoneView>()
+    for job in jobs
+        wanted.push(job.uid)
+    if views.size() > 0
+        for i = views.size() - 1 to 0
+            view = views.get(i)
+            rank = wanted.indexof(view.uid)
+            if rank >= 0
+                job = jobs.remove(rank)
+                wanted.remove(rank)
+                view.syncZone(job, useClock)
+            else
+                spare.push(views.remove(i))
+    for job in jobs
+        ZoneView view = spare.size() > 0 ? spare.pop() : ZoneView.new()
+        view.syncZone(job, useClock)
+        views.push(view)
+    for old in spare
+        box.delete(old.area)
+        if not na(old.guide)
+            line.delete(old.guide)
+    jobs.clear()
+    true
+
+// ------------------------------------------------------------------------------------------------
+// Swing detection, structure and true wick rejections
+// ------------------------------------------------------------------------------------------------
+queryPatterns(lastPrice, midPrice, prevPrice, isSwingHigh) =>
+    if isSwingHigh
+        prevPrice < midPrice and midPrice >= lastPrice
+    else
+        prevPrice > midPrice and midPrice <= lastPrice
+
+method swingPattern(ICTMS this, bool isSwingHigh) =>
+    queryPatterns(this.lastPrice, this.midPrice, this.prevPrice, isSwingHigh)
+
+method updatePattern(ICTMS this, float price, int idx) =>
+    this.isCrossed := false
+    this.isConfirmed := false
+    this.sweptOnce := false
+    this.knownAt := bar_index
+    this.swpBox := na
+    this.msLabel := na
+    this.prevPrice := this.midPrice
+    this.midPrice := this.lastPrice
+    this.lastPrice := price
+    this.prevIndex := this.midIndex
+    this.midIndex := this.lastIndex
+    this.lastIndex := idx
+    this.prevLabel := this.midLabel
+    this.midLabel := this.lastLabel
+
+// A swing must already be known before its wick can count. Mark the first reclaim only.
+// Breakouts use the close. A later failed breakout may update its drawing, never an old signal.
+method trackSwing(ICTMS this, bool isHigh, MS trend, string tier, color col, string sty, int wd, bool draw, bool validate, bool textOn) =>
+    float level = this.lastPrice
+    bool wick = false
+    int dir = isHigh ? 1 : -1
+    if not na(level)
+        broke = isHigh ? close > level : close < level
+        rejected = isHigh ? (high > level and close < level and close[1] <= level) : (low < level and close > level and close[1] >= level)
+        if not this.isCrossed and not this.sweptOnce and n > this.knownAt and rejected and validate
+            this.sweptOnce := true
+            wick := true
+            if draw and textOn and per
+                label.new(n, isHigh ? high : low, tier + (isHigh ? 'H-SFP' : 'L-SFP'), style = isHigh ? label.style_label_down : label.style_label_up, color = color(na), textcolor = col, size = size.tiny, force_overlay = true)
+        if broke and not this.isCrossed and barstate.isconfirmed and (isHigh ? allowHigh : allowLow)
+            this.isCrossed := true
+            trend.shift := trend.direction == -dir
+            trend.breakBar := n
+            trend.direction := dir
+            if draw and per
+                leftAt = math.max(this.lastIndex, n - 9999)
+                this.msLine := line.new(leftAt, level, n, level, color = col, style = lineStyle(sty), width = wd, force_overlay = true)
+                if validate
+                    this.swpBox := box.new(n, level, n, level, border_color = color.new(col, 73), bgcolor = color.new(col, 73), force_overlay = true)
+                if textOn
+                    this.msLabel := box.new(leftAt, level, n, level, border_color = na, bgcolor = na, text = tier + (trend.shift ? '-CHoCH' : '-BoS'), text_size = size.tiny, text_halign = text.align_left, text_valign = isHigh ? text.align_bottom : text.align_top, text_color = color.new(col, 17), force_overlay = true)
+        if this.isCrossed and validate and not this.isConfirmed and not na(sweepATR)
+            failed = isHigh ? close < level - sweepATR : close > level + sweepATR
+            if not na(this.swpBox)
+                this.swpBox.set_right(n)
+                if isHigh
+                    this.swpBox.set_top(math.max(math.min(high, level + sweepATR), this.swpBox.get_top()))
+                else
+                    this.swpBox.set_bottom(math.min(math.max(low, level - sweepATR), this.swpBox.get_bottom()))
+            if math.abs(close - level) > sweepATR
+                this.isConfirmed := true
+                if failed and not na(this.msLabel)
+                    this.msLabel.set_text(tier + '-FAILED')
+    wick
+
+method in_out(ZZ zz, int d, int x2, float y2) =>
+    zz.d.unshift(d)
+    zz.x.unshift(x2)
+    zz.y.unshift(y2)
+    zz.b.unshift(true)
+    zz.d.pop()
+    zz.x.pop()
+    zz.y.pop()
+    zz.b.pop()
+
+method notransp(color css) =>
+    color.rgb(color.r(css), color.g(css), color.b(css))
+
+// Preserve the original timestamp anchors and right-aligned OB and Breaker text.
+method displayBlock(ob id, color css, color breakCss, bool bullish) =>
+    tag = id.breaker ? (bullish ? '-Breaker' : '+Breaker') : (bullish ? '+OB' : '-OB')
+    rim = color.new(id.breaker ? breakCss : css, 50)
+    blockFill = id.breaker ? breakCss : color.new(css, 85)
+    uid = id.created * 8 + (bullish ? 4 : 5)
+    timeZones.push(ZoneSpec.new(uid, id.breaker ? 1 : 0, id.loc, id.top, time + tf_msec * 10, id.btm, tag, css, blockFill, rim, line.style_solid, text.align_center))
+    true
+
+// Dynamic liquidity from the selected swing tier
+processDynamicLiquidity(bool isHigh, int swingIdx, float swingPrice) =>
+    sz  = aZZ.d.size()
+    dir = aZZ.d.get(0)
+    firstPrice = aZZ.y.get(0)
+    if isHigh
+        if dir < 1
+            aZZ.in_out(1, swingIdx, swingPrice)
+        else if dir == 1 and swingPrice > firstPrice
+            aZZ.x.set(0, swingIdx)
+            aZZ.y.set(0, swingPrice)
+    else
+        if dir > -1
+            aZZ.in_out(-1, swingIdx, swingPrice)
+        else if dir == -1 and swingPrice < firstPrice
+            aZZ.x.set(0, swingIdx)
+            aZZ.y.set(0, swingPrice)
+
+    if isAnchored and sz > 0 and not na(atr)
+        count = 0
+        st_P  = 0.
+        st_B  = 0
+        minP  = -1e30
+        maxP  = 1e30
+        for i = 0 to math.min(sz, 50) - 1
+            if aZZ.d.get(i) == (isHigh ? 1 : -1)
+                p = aZZ.y.get(i)
+                if (isHigh ? p > swingPrice + (atr / liqDivisor) : p < swingPrice - (atr / liqDivisor))
+                    break
+                else if p > swingPrice - (atr / liqDivisor) and p < swingPrice + (atr / liqDivisor)
+                    count += 1
+                    st_B  := aZZ.x.get(i)
+                    st_P  := p
+                    if p > minP
+                        minP := p
+                    if p < maxP
+                        maxP := p
+        if count > 2
+            array<liq> pool = isHigh ? b_liq_B : b_liq_S
+            upper = math.avg(minP, maxP) + atr / liqDivisor
+            lower = math.avg(minP, maxP) - atr / liqDivisor
+            reuse = pool.size() > 0 ? st_B == pool.get(0).startBar : false
+            if reuse
+                poolItem = pool.get(0)
+                if na(poolItem.ended) and (poolItem.top != upper or poolItem.btm != lower)
+                    poolItem.top := upper
+                    poolItem.btm := lower
+                    poolItem.updated := n
+            else
+                pool.unshift(liq.new(upper, lower, st_P, st_B, n, n))
+                if pool.size() > 50
+                    pool.pop()
+    true
+
+// Require a full sweep of the outer edge and a close back through the midpoint.
+visitPool(array<liq> pool, bool isHigh, color col) =>
+    bool swept = false
+    if pool.size() > 0
+        for j = 0 to pool.size() - 1
+            q = pool.get(j)
+            if na(q.ended) and n > q.updated
+                center = math.avg(q.top, q.btm)
+                if isHigh ? high >= q.btm : low <= q.top
+                    q.touched := true
+                if isHigh ? high > q.top : low < q.btm
+                    q.ended := n
+                    reclaimed = isHigh ? (close < center and close[1] <= q.top) : (close > center and close[1] >= q.btm)
+                    if j < zoneDepth and n - q.updated <= zoneLife and reclaimed
+                        swept := true
+            if drawFrame and showLq and per and j < visLiq and (i_mode == 'Historical' or q.updated >= n - 500)
+                leftAt = math.max(n - 9999, q.startBar)
+                rightAt = nz(q.ended, n + 3)
+                if rightAt > leftAt
+                    uid = q.born * 8 + (isHigh ? 0 : 1)
+                    caption = isHigh ? 'Buyside liquidity' : 'Sellside liquidity'
+                    alignV = isHigh ? text.align_bottom : text.align_top
+                    poolFill = q.touched ? color.new(col, 90) : color(na)
+                    barZones.push(ZoneSpec.new(uid, q.touched ? 1 : 0, leftAt, q.top, rightAt, q.btm, caption, color.new(col, 25), poolFill, color(na), line.style_solid, alignV, q.touched ? float(na) : q.price, col))
+    swept
+
+method updateHamburger(SessionBurger this, bool inSess, string sessTitle, color css, string lblSize) =>
+    if inSess and per
+        if not this.active
+            this.startBar := bar_index
+            this.maxH     := high
+            this.minL     := low
+            this.topLn    := line.new(bar_index, high, bar_index, high, color = css, width = 2, force_overlay = true)
+            this.btmLn    := line.new(bar_index, low,  bar_index, low,  color = css, width = 2, force_overlay = true)
+            this.fillObj  := linefill.new(this.topLn, this.btmLn, color.new(css, 95))
+            d = dayofweek(time, nyZone)
+            dayStr = d == 1 ? "Sunday" : d == 2 ? "Monday" : d == 3 ? "Tuesday" : d == 4 ? "Wednesday" : d == 5 ? "Thursday" : d == 6 ? "Friday" : "Saturday"
+            fullTitle = dayStr + " - " + sessTitle
+            this.lbl := label.new(bar_index, high, fullTitle, color = color(na), textcolor = css, style = label.style_label_down, size = textSize(lblSize), force_overlay = true)
+            this.active := true
+        else
+            this.maxH := math.max(this.maxH, high)
+            this.minL := math.min(this.minL, low)
+            if this.topLn.get_y1() != this.maxH
+                this.topLn.set_y1(this.maxH)
+            if this.btmLn.get_y1() != this.minL
+                this.btmLn.set_y1(this.minL)
+            this.topLn.set_xy2(bar_index, this.maxH)
+            this.btmLn.set_xy2(bar_index, this.minL)
+            midpointBar = int(math.avg(this.startBar, bar_index))
+            if this.lbl.get_x() != midpointBar or this.lbl.get_y() != this.maxH
+                this.lbl.set_xy(midpointBar, this.maxH)
+            this.active := true
+    else
+        this.active := false
+
+//---------------------------------------------------------------------------------------------------------------------
+// Calculations - ICT AMS (ST / IT / LT)
+//---------------------------------------------------------------------------------------------------------------------
+var ICTMS stLow  = ICTMS.new()
+var ICTMS stHigh = ICTMS.new()
+var MS    stMS   = MS.new()
+
+var ICTMS itLow  = ICTMS.new()
+var ICTMS itHigh = ICTMS.new()
+var MS    itMS   = MS.new()
+
+var ICTMS ltLow  = ICTMS.new()
+var ICTMS ltHigh = ICTMS.new()
+var MS    ltMS   = MS.new()
+
+var swing top    = swing.new(na, na)
+var swing btm    = swing.new(na, na)
+
+stLowCond  = isAnchored[2] and queryPatterns(low, low[1], low[2], false)
+stHighCond = isAnchored[2] and queryPatterns(high, high[1], high[2], true)
+
+bool sfpUp = false
+bool sfpDown = false
+
+if isAnchored
+    if stLowCond
+        stLow.updatePattern(low[1], bar_index[1])
+        TX = stSwings == '⦁' ? '⦁' : 'STL'
+        stLow.lastLabel := na
+        if per
+            stLow.lastLabel := label.new(stLow.lastIndex, stLow.lastPrice, TX, color = color(na), textcolor = stSwings != 'Disabled' ? stBearMSColor : color(na), style = label.style_label_up, size = textSize(stSwingsSZ), force_overlay = true)
+        if obTier == 'Short Term (ST)'
+            btm := swing.new(stLow.lastPrice, stLow.lastIndex)
+        if liqTier == 'Short Term (ST)'
+            processDynamicLiquidity(false, stLow.lastIndex, stLow.lastPrice)
+
+    if stHighCond
+        stHigh.updatePattern(high[1], bar_index[1])
+        TX = stSwings == '⦁' ? '⦁' : 'STH'
+        stHigh.lastLabel := na
+        if per
+            stHigh.lastLabel := label.new(stHigh.lastIndex, stHigh.lastPrice, TX, color = color(na), textcolor = stSwings != 'Disabled' ? stBullMSColor : color(na), style = label.style_label_down, size = textSize(stSwingsSZ), force_overlay = true)
+        if obTier == 'Short Term (ST)'
+            top := swing.new(stHigh.lastPrice, stHigh.lastIndex)
+        if liqTier == 'Short Term (ST)'
+            processDynamicLiquidity(true, stHigh.lastIndex, stHigh.lastPrice)
+
+    if stLow.trackSwing(false, stMS, 'ST', stBearMSColor, stMSLineStyle, stMSLineWidth, stMarketStructures, stMSSweep, stMSText)
+        sfpUp := true
+    if stHigh.trackSwing(true, stMS, 'ST', stBullMSColor, stMSLineStyle, stMSLineWidth, stMarketStructures, stMSSweep, stMSText)
+        sfpDown := true
+
+    cITL = stLow.swingPattern(false)
+    if cITL and (na(itLow.lastIndex) or itLow.lastIndex != stLow.midIndex)
+        itLow.updatePattern(stLow.midPrice, stLow.midIndex)
+        itLow.lastLabel := stLow.midLabel
+        if itSwings != 'Disabled' and per and not na(stLow.midLabel)
+            TX = itSwings == '△▽' ? '△' : itSwings == '◈' ? '◈' : 'ITL'
+            stLow.midLabel.set_text(TX)
+            stLow.midLabel.set_size(textSize(itSwingsSZ))
+            stLow.midLabel.set_textcolor(itBearMSColor)
+        if obTier == 'Intermediate Term (IT)'
+            btm := swing.new(itLow.lastPrice, itLow.lastIndex)
+        if liqTier == 'Intermediate Term (IT)'
+            processDynamicLiquidity(false, itLow.lastIndex, itLow.lastPrice)
+
+    cITH = stHigh.swingPattern(true)
+    if cITH and (na(itHigh.lastIndex) or itHigh.lastIndex != stHigh.midIndex)
+        itHigh.updatePattern(stHigh.midPrice, stHigh.midIndex)
+        itHigh.lastLabel := stHigh.midLabel
+        if itSwings != 'Disabled' and per and not na(stHigh.midLabel)
+            TX = itSwings == '△▽' ? '▽' : itSwings == '◈' ? '◈' : 'ITH'
+            stHigh.midLabel.set_text(TX)
+            stHigh.midLabel.set_size(textSize(itSwingsSZ))
+            stHigh.midLabel.set_textcolor(itBullMSColor)
+        if obTier == 'Intermediate Term (IT)'
+            top := swing.new(itHigh.lastPrice, itHigh.lastIndex)
+        if liqTier == 'Intermediate Term (IT)'
+            processDynamicLiquidity(true, itHigh.lastIndex, itHigh.lastPrice)
+
+    if itLow.trackSwing(false, itMS, 'IT', itBearMSColor, itMSLineStyle, itMSLineWidth, itMarketStructures, itMSSweep, itMSText)
+        sfpUp := true
+    if itHigh.trackSwing(true, itMS, 'IT', itBullMSColor, itMSLineStyle, itMSLineWidth, itMarketStructures, itMSSweep, itMSText)
+        sfpDown := true
+
+    cLTL = itLow.swingPattern(false)
+    if cLTL and (na(ltLow.lastIndex) or ltLow.lastIndex != itLow.midIndex)
+        ltLow.updatePattern(itLow.midPrice, itLow.midIndex)
+        ltLow.lastLabel := itLow.midLabel
+        if ltSwings != 'Disabled' and per and not na(itLow.midLabel)
+            TX = ltSwings == '▲▼' ? '▲' : ltSwings == '◉' ? '◉' : 'LTL'
+            itLow.midLabel.set_text(TX)
+            itLow.midLabel.set_size(textSize(ltSwingsSZ))
+            itLow.midLabel.set_textcolor(ltBearMSColor)
+        if obTier == 'Long Term (LT)'
+            btm := swing.new(ltLow.lastPrice, ltLow.lastIndex)
+        if liqTier == 'Long Term (LT)'
+            processDynamicLiquidity(false, ltLow.lastIndex, ltLow.lastPrice)
+
+    cLTH = itHigh.swingPattern(true)
+    if cLTH and (na(ltHigh.lastIndex) or ltHigh.lastIndex != itHigh.midIndex)
+        ltHigh.updatePattern(itHigh.midPrice, itHigh.midIndex)
+        ltHigh.lastLabel := itHigh.midLabel
+        if ltSwings != 'Disabled' and per and not na(itHigh.midLabel)
+            TX = ltSwings == '▲▼' ? '▼' : ltSwings == '◉' ? '◉' : 'LTH'
+            itHigh.midLabel.set_text(TX)
+            itHigh.midLabel.set_size(textSize(ltSwingsSZ))
+            itHigh.midLabel.set_textcolor(ltBullMSColor)
+        if obTier == 'Long Term (LT)'
+            top := swing.new(ltHigh.lastPrice, ltHigh.lastIndex)
+        if liqTier == 'Long Term (LT)'
+            processDynamicLiquidity(true, ltHigh.lastIndex, ltHigh.lastPrice)
+
+    if ltLow.trackSwing(false, ltMS, 'LT', ltBearMSColor, ltMSLineStyle, ltMSLineWidth, ltMarketStructures, ltMSSweep, ltMSText)
+        sfpUp := true
+    if ltHigh.trackSwing(true, ltMS, 'LT', ltBullMSColor, ltMSLineStyle, ltMSLineWidth, ltMarketStructures, ltMSSweep, ltMSText)
+        sfpDown := true
+
+poolDown = visitPool(b_liq_B, true, cLIQ_B)
+poolUp   = visitPool(b_liq_S, false, cLIQ_S)
+sweepUp   = sfpUp or poolUp
+sweepDown = sfpDown or poolDown
+
+
+// ------------------------------------------------------------------------------------------------
+// New York sessions and midnight open. Visibility does not gate the underlying observations.
+// ------------------------------------------------------------------------------------------------
+nyActive   = not na(time(timeframe.period, nySess,   nyZone)) and timeframe.isintraday and showNy
+ldnoActive = not na(time(timeframe.period, ldnoSess, nyZone)) and timeframe.isintraday and showLdno
+ldncActive = not na(time(timeframe.period, ldncSess, nyZone)) and timeframe.isintraday and showLdnc
+asiaActive = not na(time(timeframe.period, asiaSess, nyZone)) and timeframe.isintraday and showAsia
+
+var SessionBurger nyBurger   = SessionBurger.new()
+var SessionBurger ldnoBurger = SessionBurger.new()
+var SessionBurger ldncBurger = SessionBurger.new()
+var SessionBurger asiaBurger = SessionBurger.new()
+
+nyBurger.updateHamburger(nyActive and showKZ,     'NY Open',      nyCss, kzLblSz)
+ldnoBurger.updateHamburger(ldnoActive and showKZ, 'London Open',  ldnoCss, kzLblSz)
+ldncBurger.updateHamburger(ldncActive and showKZ, 'London Close', ldncCss, kzLblSz)
+asiaBurger.updateHamburger(asiaActive and showKZ, 'Asian',        asiaCss, kzLblSz)
+
+inKZ = nyActive or ldnoActive or ldncActive or asiaActive
+sessionName = nyActive ? 'NY' : ldnoActive ? 'London' : ldncActive ? 'London close' : asiaActive ? 'Asia' : 'Outside'
+nyDate = year(time, nyZone) * 10000 + month(time, nyZone) * 100 + dayofmonth(time, nyZone)
+newNYDay = barstate.isfirst or nyDate != nyDate[1]
+var float nyOpenPrice = na
+var line nyOpenLine = na
+if newNYDay
+    nyOpenPrice := na
+    if not na(nyOpenLine)
+        line.set_x2(nyOpenLine, n - 1)
+        line.set_extend(nyOpenLine, extend.none)
+        nyOpenLine := na
+    if timeframe.isintraday and hour(time, nyZone) == 0 and minute(time, nyZone) == 0 and second(time, nyZone) == 0
+        nyOpenPrice := open
+        if showTDO and per
+            nyOpenLine := line.new(n, open, n + 1, open, color = cTDO, width = 2, extend = extend.right, force_overlay = true)
+            label.new(n, open, ' NY Midnight Open', color = color(na), textcolor = cTDO, style = label.style_label_right, size = size.tiny, force_overlay = true)
+
+//---------------------------------------------------------------------------------------------------------------------
+// Calculations - Imbalances (FVG -> IFVG Polarity Flip, BPR & VI)
+//---------------------------------------------------------------------------------------------------------------------
+L_body      = high - mx < body * perc_Body and mn - low < body * perc_Body
+L_bodyUP    = body > meanBody and L_body and close > open
+L_bodyDN    = body > meanBody and L_body and close < open
+imbalanceUP = isAnchored[2] and L_bodyUP[1] and low > high[2]
+imbalanceDN = isAnchored[2] and L_bodyDN[1] and high < low[2]
+
+vImb_Bl     = isAnchored[1] and open > close[1] and high[1] > low  and close > close[1] and open > open[1] and high[1] < mn
+vImb_Br     = isAnchored[1] and open < close[1] and low[1]  < high and close < close[1] and open < open[1] and low[1]  > mx
+
+if sVimbl and per
+    if vImb_Bl
+        Vimbal.unshift(_2ln_lb.new(line.new(n - 1, mx[1], n + 3, mx[1], color = cVimbl, force_overlay = true), line.new(n, mn, n + 3, mn, color = cVimbl, force_overlay = true), label.new(n + 3, math.avg(mx[1], mn), text = 'VI', color = color(na), textcolor = cVimbl, style = label.style_label_left, force_overlay = true)))
+    if vImb_Br
+        Vimbal.unshift(_2ln_lb.new(line.new(n - 1, mn[1], n + 3, mn[1], color = cVimbl, force_overlay = true), line.new(n, mx, n + 3, mx, color = cVimbl, force_overlay = true), label.new(n + 3, math.avg(mn[1], mx), text = 'VI', color = color(na), textcolor = cVimbl, style = label.style_label_left, force_overlay = true)))
+    if Vimbal.size() > visVim
+        oldVI = Vimbal.pop()
+        oldVI.l1.delete()
+        oldVI.l2.delete()
+        oldVI.lb.delete()
+
+// Keep numeric zones even when boxes are hidden. A new or changed zone must age one full bar.
+registerGap(array<FVG> gaps, int side, float ceiling, float floorPrice, bool consecutive) =>
+    bool merge = false
+    if consecutive and gaps.size() > 0
+        prevGap = gaps.get(0)
+        if na(prevGap.ended) and not prevGap.isInverted and prevGap.changed == n - 1
+            prevGap.top := side == 1 ? ceiling : prevGap.top
+            prevGap.btm := side == -1 ? floorPrice : prevGap.btm
+            prevGap.changed := n
+            merge := true
+    if not merge
+        gaps.unshift(FVG.new(ceiling, floorPrice, side, n - 2, n, n))
+        if gaps.size() > 25
+            gaps.pop()
+    true
+
+// The exact overlap of the newest opposite gaps. The newer displacement sets polarity.
+registerBPR(array<FVG> book, FVG fresh, FVG prior) =>
+    ceiling = math.min(fresh.top, prior.top)
+    floorPrice = math.max(fresh.btm, prior.btm)
+    if ceiling > floorPrice and n - prior.changed <= zoneLife
+        bool revised = false
+        if book.size() > 0
+            prev = book.get(0)
+            if prev.startBar == fresh.startBar and na(prev.ended)
+                prev.top := ceiling
+                prev.btm := floorPrice
+                prev.changed := n
+                revised := true
+        if not revised
+            book.unshift(FVG.new(ceiling, floorPrice, fresh.pos, fresh.startBar, n, n))
+            if book.size() > 25
+                book.pop()
+    true
+
+updateGaps(array<FVG> book, bool bpr, color base, color inv, int family) =>
+    if book.size() > 0
+        for j = 0 to book.size() - 1
+            z = book.get(j)
+            if na(z.ended) and n > z.changed
+                bool up = z.pos == 1
+                if up ? low < z.top : high > z.btm
+                    z.touched := true
+                breached = up ? (bpr ? low < z.btm : close < z.btm) : (bpr ? high > z.top : close > z.top)
+                if breached
+                    if not bpr and fvgFlip and not z.isInverted
+                        z.isInverted := true
+                        z.pos := -z.pos
+                        z.changed := n
+                    else
+                        z.ended := n
+            if drawFrame and per and shwFVG and bpr == i_BPR and j < visBxs and (i_mode == 'Historical' or z.changed >= n - 500)
+                xLeft = math.max(z.startBar, n - 9999)
+                xRight = nz(z.ended, n + 8)
+                if xRight > xLeft
+                    zoneName = (z.pos == 1 ? '+' : '-') + (bpr ? 'BPR' : z.isInverted ? 'IFVG' : 'FVG')
+                    zoneColor = z.isInverted ? inv : base
+                    zoneStyle = bpr and not na(z.ended) ? line.style_dotted : z.touched ? line.style_dashed : line.style_solid
+                    paint = (z.isInverted ? 4 : 0) + (z.touched ? 2 : 0) + (na(z.ended) ? 0 : 1)
+                    barZones.push(ZoneSpec.new(z.born * 8 + family, paint, xLeft, z.top, xRight, z.btm, zoneName, color.new(zoneColor, 25), color.new(zoneColor, na(z.ended) ? 87 : 95), color.new(zoneColor, 50), zoneStyle, text.align_center))
+    true
+
+if imbalanceUP
+    registerGap(bFVG_UP, 1, low, high[2], imbalanceUP[1])
+    if bFVG_DN.size() > 0
+        registerBPR(bBPR_UP, bFVG_UP.get(0), bFVG_DN.get(0))
+if imbalanceDN
+    registerGap(bFVG_DN, -1, low[2], high, imbalanceDN[1])
+    if bFVG_UP.size() > 0
+        registerBPR(bBPR_DN, bFVG_DN.get(0), bFVG_UP.get(0))
+
+updateGaps(bFVG_UP, false, cFVGbl, cFVGblBR, 2)
+updateGaps(bFVG_DN, false, cFVGbr, cFVGbrBR, 3)
+updateGaps(bBPR_UP, true, cFVGbl, cFVGblBR, 6)
+updateGaps(bBPR_DN, true, cFVGbr, cFVGbrBR, 7)
+
+
+// ------------------------------------------------------------------------------------------------
+// Order blocks and breakers. Availability begins on the breakout, never at the origin candle.
+// ------------------------------------------------------------------------------------------------
+if isAnchored and not na(top.y)
+    if close > top.y and not top.crossed
+        top.crossed := true
+        minima       = obMax[1]
+        maxima       = obMin[1]
+        loc          = time[1]
+        span         = math.min(math.max(1, (n - top.x) - 1), 500)
+        for i = 1 to span
+            minima := math.min(obMin[i], minima)
+            maxima := minima == obMin[i] ? obMax[i] : maxima
+            loc    := minima == obMin[i] ? time[i] : loc
+        bullish_ob.unshift(ob.new(maxima, minima, loc, false, na, n, n))
+
+    if bullish_ob.size() > 40
+        bullish_ob.pop()
+    if bullish_ob.size() > 0
+        for i = bullish_ob.size() - 1 to 0
+            element = bullish_ob.get(i)
+            if not element.breaker
+                if math.min(close, open) < element.btm
+                    element.breaker   := true
+                    element.break_loc := time
+                    element.changed := n
+            else
+                if close > element.top
+                    bullish_ob.remove(i)
+                    continue
+                else if i < showBull and top.y < element.top and top.y > element.btm
+                    blBrkConf := 1
+                    continue
+
+    if blBrkConf > blBrkConf[1] and showLabels and per and top.x >= n - 9999
+        label.new(top.x, top.y, '▼', color = na, textcolor = bearCss.notransp(), style = label.style_label_down, size = size.tiny, force_overlay = true)
+
+if isAnchored and not na(btm.y)
+    if close < btm.y and not btm.crossed
+        btm.crossed := true
+        minima       = obMin[1]
+        maxima       = obMax[1]
+        loc          = time[1]
+        span         = math.min(math.max(1, (n - btm.x) - 1), 500)
+        for i = 1 to span
+            maxima := math.max(obMax[i], maxima)
+            minima := maxima == obMax[i] ? obMin[i] : minima
+            loc    := maxima == obMax[i] ? time[i] : loc
+        bearish_ob.unshift(ob.new(maxima, minima, loc, false, na, n, n))
+
+    if bearish_ob.size() > 40
+        bearish_ob.pop()
+    if bearish_ob.size() > 0
+        for i = bearish_ob.size() - 1 to 0
+            element = bearish_ob.get(i)
+            if not element.breaker
+                if math.max(close, open) > element.top
+                    element.breaker   := true
+                    element.break_loc := time
+                    element.changed := n
+            else
+                if close < element.btm
+                    bearish_ob.remove(i)
+                    continue
+                else if i < showBear and btm.y > element.btm and btm.y < element.top
+                    brBrkConf := 1
+                    continue
+
+    if brBrkConf > brBrkConf[1] and showLabels and per and btm.x >= n - 9999
+        label.new(btm.x, btm.y, '▲', color = na, textcolor = bullCss.notransp(), style = label.style_label_up, size = size.tiny, force_overlay = true)
+
+if drawFrame
+    if showOB and per
+        if showBull > 0 and bullish_ob.size() > 0
+            for i = 0 to math.min(showBull, bullish_ob.size()) - 1
+                bullish_ob.get(i).displayBlock(bullCss, bullBrkCss, true)
+        if showBear > 0 and bearish_ob.size() > 0
+            for i = 0 to math.min(showBear, bearish_ob.size()) - 1
+                bearish_ob.get(i).displayBlock(bearCss, bearBrkCss, false)
+    syncLayer(barZones, barViews, false)
+    syncLayer(timeZones, timeViews, true)
+
+// Test the four prices belonging to the PREVIOUS closed range before replacing any anchor.
+bool hadRange = not na(lockedAt)
+bool highLast = lockHX>lockLX
+float oldZero = highLast!=invertFib ? lockH : lockL
+float oldOne = highLast!=invertFib ? lockL : lockH
+float farPos = oldZero+(oldOne-oldZero)*1.618
+float farNeg = oldZero+(oldOne-oldZero)*negExt
+hitsLevel(float px) =>
+    not na(px) and low<=px and high>=px
+bool hitMajor = barstate.isconfirmed and hadRange and (hitsLevel(oldZero) or hitsLevel(oldOne) or hitsLevel(farPos) or hitsLevel(farNeg))
+bool smartMode = iFib=='Smart Absolute Extreme'
+float candidateH = ltHigh.lastPrice
+float candidateL = ltLow.lastPrice
+int candidateHX = ltHigh.lastIndex
+int candidateLX = ltLow.lastIndex
+if smartMode
+    if not na(itHigh.lastPrice) and (na(candidateH) or itHigh.lastPrice>candidateH)
+        candidateH := itHigh.lastPrice
+        candidateHX := itHigh.lastIndex
+    if not na(itLow.lastPrice) and (na(candidateL) or itLow.lastPrice<candidateL)
+        candidateL := itLow.lastPrice
+        candidateLX := itLow.lastIndex
+
+// Save the actual bar of contact. A later internal pivot cannot spend an earlier touch.
+var float testedHigh = na
+var float testedLow = na
+var int upperTest = na
+var int lowerTest = na
+bool movedFib = false
+if barstate.isconfirmed and isAnchored
+    if not hadRange
+        if not na(candidateHX) and not na(candidateLX) and candidateHX!=candidateLX and candidateH>candidateL
+            lockH := candidateH
+            lockL := candidateL
+            lockHX := candidateHX
+            lockLX := candidateLX
+            lockedAt := n
+    else
+        float farHigh = math.max(farPos,farNeg)
+        float farLow = math.min(farPos,farNeg)
+        if (hitsLevel(lockH) or hitsLevel(farHigh) or not na(upperTest)) and (na(testedHigh) or high>testedHigh)
+            upperTest := n
+            testedHigh := high
+        if (hitsLevel(lockL) or hitsLevel(farLow) or not na(lowerTest)) and (na(testedLow) or low<testedLow)
+            lowerTest := n
+            testedLow := low
+        // Confirm the actual extreme reached after contact, never an interior swing.
+        bool okH = not na(upperTest) and candidateHX==upperTest and candidateH==testedHigh and candidateH>lockH
+        bool okL = not na(lowerTest) and candidateLX==lowerTest and candidateL==testedLow and candidateL<lockL
+        if okH and (not okL or candidateHX>candidateLX)
+            // At an extension, roll to the most recent confirmed opposing pivot if eligible.
+            if candidateH>=farHigh and candidateLX>lockHX and candidateLX<candidateHX and candidateL>lockL and candidateL<candidateH
+                lockL := candidateL
+                lockLX := candidateLX
+            lockH := candidateH
+            lockHX := candidateHX
+            movedFib := true
+        else if okL and (not okH or candidateLX>candidateHX)
+            if candidateL<=farLow and candidateHX>lockLX and candidateHX<candidateLX and candidateH<lockH and candidateH>candidateL
+                lockH := candidateH
+                lockHX := candidateHX
+            lockL := candidateL
+            lockLX := candidateLX
+            movedFib := true
+        if movedFib
+            lockedAt := n
+            upperTest := na
+            lowerTest := na
+            testedHigh := na
+            testedLow := na
+int x1 = math.min(lockHX,lockLX)
+int x2 = math.max(lockHX,lockLX)
+float y1 = lockHX>lockLX ? lockL : lockH
+float y2 = lockHX>lockLX ? lockH : lockL
+alertcondition(hitMajor,'Key Fib touch','{{ticker}} tested a locked Fibonacci level')
+alertcondition(movedFib,'Fib anchors updated','{{ticker}} confirmed a new external swing after a key level test')
+if drawFrame
+    // Each level and its price label share the same visibility flag.
+    fibReady = not na(lockedAt)
+    x1 := math.max(x1,n-9999)
+    x2 := math.max(x2,n-9999)
+    displayY1 = invertFib ? y2 : y1
+    displayY2 = invertFib ? y1 : y2
+
+    rt = math.max(x1, x2)
+    fibZero = rt == x1 ? displayY1 : displayY2
+    fibOne = rt == x1 ? displayY2 : displayY1
+    df = fibOne - fibZero
+    rightEdge = n + 12
+    guideColor = color.new(color.silver, 50)
+
+    updateFibLine(9, fibReady and showFibDiag, x1, displayY1, x2, displayY2, extend.none, guideColor, 'Dashed', 1)
+    updateFibLine(10, fibReady and showFibVert, rt, fibZero + df * negExt, rt, fibZero + df * 1.618, extend.none, guideColor, 'Dotted', 1)
+
+    for j = 0 to array.size(fibRatios) - 1
+        visibleLevel = fibReady and array.get(fibEnabled, j)
+        price = j == 6 ? fibOne : fibZero + df * array.get(fibRatios, j)
+        levelColor = array.get(fibColors, j)
+        updateFibLine(j, visibleLevel, rt, price, rightEdge, price, ext, levelColor, fibLineStyle, fibLineWd)
+        updateFibLabel(j, visibleLevel, rightEdge, price, levelColor)
+
+
+plotshape(sDispl and per and L_bodyUP,title='Displacement UP',style=shape.labelup,color=color.lime,location=location.belowbar)
+plotshape(sDispl and per and L_bodyDN,title='Displacement DN',style=shape.labeldown,color=color.red,location=location.abovebar)

@@ -33,6 +33,8 @@ import {
 } from '../utils/smcEntryModels';
 import { SmcEntryModelsPanel } from './SmcEntryModelsPanel';
 import { SmcStructureChart } from './SmcStructureChart';
+import { analyzeMonkLockedFib } from '../utils/monkLockedFib';
+import { MonkLockedFibPanel, type MonkPanelControls } from './MonkLockedFibPanel';
 
 type SmcTimeframe = '5m' | '15m' | '1H' | '1D';
 
@@ -223,6 +225,19 @@ export function SmartMoneyView({
   const [error, setError] = useState<string | null>(null);
   const [lastUpdated, setLastUpdated] = useState<number | null>(null);
   const [showGuide, setShowGuide] = useState<boolean>(false);
+  const [monkControls, setMonkControls] = useState<MonkPanelControls>({
+    fibMode: 'SMART_EXTREME',
+    invertFib: false,
+    negExt: -1.616,
+    guardMS: true,
+    useAnchor: false,
+    anchorTime: null,
+    obTier: 'ST',
+    liqTier: 'ST',
+    fvgFlip: true,
+    showBprInsteadOfFvg: false,
+    sessionClock: 'UTC-4',
+  });
 
   const selectedCore = CORE_ASSETS.find((a) => a.id === selectedAssetId) ?? null;
   const equitySymbol = selectedCore ? null : selectedAssetId;
@@ -378,6 +393,18 @@ export function SmartMoneyView({
         domBuyPct,
       }),
     [candles, report, timeframe, smtCorrelation, domBuyPct],
+  );
+
+  const monkTimeframeSec =
+    timeframe === '5m' ? 300 : timeframe === '15m' ? 900 : timeframe === '1H' ? 3600 : 86400;
+
+  const monkReport = useMemo(
+    () =>
+      analyzeMonkLockedFib(candles, {
+        ...monkControls,
+        timeframeSec: monkTimeframeSec,
+      }),
+    [candles, monkControls, monkTimeframeSec],
   );
 
   // Build Active Zones Ledger rows (BPR + Breaker + Mitigation + IFVG + OBs + Open FVGs + Unswept Pools)
@@ -835,7 +862,25 @@ export function SmartMoneyView({
           </section>
 
           {/* Interactive Structure & Liquidity Chart */}
-          <SmcStructureChart candles={candles} report={report} isDark={isDark} />
+          <SmcStructureChart
+            candles={candles}
+            report={report}
+            monkReport={monkReport}
+            isDark={isDark}
+          />
+
+          {/* Monk ICT Masterpiece | Locked Fib Engine & Levels */}
+          <MonkLockedFibPanel
+            report={monkReport}
+            candles={candles}
+            controls={monkControls}
+            alertSymbol={alertSymbol}
+            timeframe={timeframe}
+            onChangeControls={(patch) =>
+              setMonkControls((prev) => ({ ...prev, ...patch }))
+            }
+            onOpenAlertModal={onOpenAlertModal}
+          />
 
           {/* SMC Liquidity & Time-Price Entry Models (CRT, Turtle Soup, AMD/PO3, Silver Bullet) */}
           <SmcEntryModelsPanel

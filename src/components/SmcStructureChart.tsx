@@ -1,10 +1,12 @@
 import { useMemo, useState } from 'react';
 import type { Candle } from '../types/market';
 import { formatSmcPrice, type SmcAnalysisReport } from '../utils/smcAnalytics';
+import type { MonkIctReport } from '../utils/monkLockedFib';
 
 interface SmcStructureChartProps {
   candles: Candle[];
   report: SmcAnalysisReport;
+  monkReport?: MonkIctReport | null;
   isDark: boolean;
 }
 
@@ -17,6 +19,9 @@ interface LayerState {
   hierarchy: boolean;
   liquidity: boolean;
   range: boolean;
+  lockedFib: boolean;
+  killzones: boolean;
+  monkExtras: boolean;
 }
 
 const MAX_VISIBLE = 78;
@@ -44,7 +49,12 @@ function formatAxisPrice(val: number, ref: number): string {
   });
 }
 
-export function SmcStructureChart({ candles, report, isDark }: SmcStructureChartProps) {
+export function SmcStructureChart({
+  candles,
+  report,
+  monkReport = null,
+  isDark,
+}: SmcStructureChartProps) {
   const [layers, setLayers] = useState<LayerState>({
     orderBlocks: true,
     advancedBlocks: true,
@@ -54,6 +64,9 @@ export function SmcStructureChart({ candles, report, isDark }: SmcStructureChart
     hierarchy: true,
     liquidity: true,
     range: true,
+    lockedFib: true,
+    killzones: true,
+    monkExtras: true,
   });
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
@@ -286,6 +299,9 @@ export function SmcStructureChart({ candles, report, isDark }: SmcStructureChart
     { key: 'hierarchy', label: 'STL / ITL / LTL', dotClass: 'bg-amber-400' },
     { key: 'liquidity', label: 'Liquidity & Sweeps', dotClass: 'bg-amber-500' },
     { key: 'range', label: 'Premium / Discount', dotClass: 'bg-slate-400' },
+    { key: 'lockedFib', label: 'Locked Fib', dotClass: 'bg-emerald-400' },
+    { key: 'killzones', label: 'Killzones / TDO', dotClass: 'bg-orange-500' },
+    { key: 'monkExtras', label: 'SFP / VI', dotClass: 'bg-cyan-400' },
   ];
 
   return (
@@ -437,6 +453,110 @@ export function SmcStructureChart({ candles, report, isDark }: SmcStructureChart
               </text>
             </g>
           ))}
+
+          {/* Monk Killzones (NY / London / Asia) & True Day Open (NY Midnight Open) */}
+          {monkReport && layers.killzones && (
+            <g>
+              {monkReport.killzones
+                .filter((kz) => kz.endIndex >= view.startIdx)
+                .map((kz) => {
+                  const x1 = Math.max(padLeft, xForGlobal(kz.startIndex));
+                  const x2 = Math.min(width - padRight, xForGlobal(kz.endIndex));
+                  const yTop = clampY(yForPrice(kz.maxH));
+                  const yBot = clampY(yForPrice(kz.minL));
+                  if (x2 <= x1) return null;
+                  return (
+                    <g key={kz.id}>
+                      <rect
+                        x={x1}
+                        y={yTop}
+                        width={Math.max(4, x2 - x1)}
+                        height={Math.max(2, yBot - yTop)}
+                        fill={kz.color}
+                        fillOpacity={isDark ? 0.06 : 0.05}
+                      />
+                      <line x1={x1} x2={x2} y1={yTop} y2={yTop} stroke={kz.color} strokeWidth={1.1} strokeOpacity={0.65} />
+                      <line x1={x1} x2={x2} y1={yBot} y2={yBot} stroke={kz.color} strokeWidth={1.1} strokeOpacity={0.65} />
+                      {x2 - x1 >= 34 && (
+                        <text
+                          x={(x1 + x2) / 2}
+                          y={Math.max(padTop + 10, yTop - 3)}
+                          textAnchor="middle"
+                          fill={kz.color}
+                          fontSize="8"
+                          fontWeight="700"
+                          fontFamily="IBM Plex Mono, monospace"
+                          opacity={0.9}
+                        >
+                          {kz.shortLabel}
+                        </text>
+                      )}
+                    </g>
+                  );
+                })}
+
+              {monkReport.midnightOpen &&
+                monkReport.midnightOpen.price >= view.yMin &&
+                monkReport.midnightOpen.price <= view.yMax && (
+                  <g>
+                    <line
+                      x1={Math.max(padLeft, xForGlobal(monkReport.midnightOpen.index))}
+                      x2={width - padRight}
+                      y1={yForPrice(monkReport.midnightOpen.price)}
+                      y2={yForPrice(monkReport.midnightOpen.price)}
+                      stroke={isDark ? '#94A3B8' : '#475569'}
+                      strokeWidth={1.25}
+                      strokeDasharray="6 3"
+                      opacity={0.85}
+                    />
+                    <rect
+                      x={Math.max(padLeft + 2, xForGlobal(monkReport.midnightOpen.index) + 2)}
+                      y={yForPrice(monkReport.midnightOpen.price) - 12}
+                      width={86}
+                      height={11}
+                      rx={2}
+                      fill={isDark ? 'rgba(11,17,28,0.88)' : 'rgba(255,255,255,0.92)'}
+                    />
+                    <text
+                      x={Math.max(padLeft + 5, xForGlobal(monkReport.midnightOpen.index) + 5)}
+                      y={yForPrice(monkReport.midnightOpen.price) - 3.5}
+                      fill={isDark ? '#CBD5E1' : '#334155'}
+                      fontSize="7.6"
+                      fontWeight="600"
+                      fontFamily="IBM Plex Mono, monospace"
+                    >
+                      NY Midnight Open
+                    </text>
+                  </g>
+                )}
+
+              {monkReport.anchorEnabled &&
+                monkReport.anchorIndex >= view.startIdx &&
+                monkReport.anchorIndex < view.startIdx + view.count && (
+                  <g>
+                    <line
+                      x1={xForGlobal(monkReport.anchorIndex)}
+                      x2={xForGlobal(monkReport.anchorIndex)}
+                      y1={padTop}
+                      y2={padTop + plotH}
+                      stroke="#FF9800"
+                      strokeWidth={1.4}
+                      strokeDasharray="4 3"
+                    />
+                    <text
+                      x={xForGlobal(monkReport.anchorIndex) + 4}
+                      y={padTop + 10}
+                      fill="#FF9800"
+                      fontSize="8"
+                      fontWeight="700"
+                      fontFamily="IBM Plex Mono, monospace"
+                    >
+                      ANCHOR
+                    </text>
+                  </g>
+                )}
+            </g>
+          )}
 
           {/* Premium / Discount Dealing Range & OTE Band */}
           {layers.range && dr.high > dr.low && (
@@ -1018,6 +1138,169 @@ export function SmcStructureChart({ candles, report, isDark }: SmcStructureChart
                 </g>
               );
             })}
+
+          {/* Monk Locked Fibonacci Overlay */}
+          {monkReport && layers.lockedFib && monkReport.lockedFib.ready && (
+            <g>
+              {monkReport.lockedFib.diag && (() => {
+                const d = monkReport.lockedFib.diag!;
+                const x1 = Math.max(padLeft, xForGlobal(d.x1));
+                const x2 = Math.min(width - padRight, xForGlobal(d.x2));
+                const y1 = clampY(yForPrice(d.y1));
+                const y2 = clampY(yForPrice(d.y2));
+                return (
+                  <line
+                    x1={x1}
+                    x2={x2}
+                    y1={y1}
+                    y2={y2}
+                    stroke={isDark ? 'rgba(203,213,225,0.45)' : 'rgba(71,85,105,0.45)'}
+                    strokeWidth={1}
+                    strokeDasharray="4 3"
+                  />
+                );
+              })()}
+              {monkReport.lockedFib.vert && (() => {
+                const v = monkReport.lockedFib.vert!;
+                const vx = Math.max(padLeft, Math.min(width - padRight, xForGlobal(v.x)));
+                return (
+                  <line
+                    x1={vx}
+                    x2={vx}
+                    y1={clampY(yForPrice(v.y1))}
+                    y2={clampY(yForPrice(v.y2))}
+                    stroke={isDark ? 'rgba(203,213,225,0.35)' : 'rgba(71,85,105,0.35)'}
+                    strokeWidth={1}
+                    strokeDasharray="2 3"
+                  />
+                );
+              })()}
+              {monkReport.lockedFib.levels
+                .filter((lvl) => lvl.price >= view.yMin && lvl.price <= view.yMax)
+                .map((lvl) => {
+                  const y = yForPrice(lvl.price);
+                  const rtIdx = monkReport.lockedFib.vert?.x ?? view.startIdx;
+                  const x1 = Math.max(padLeft, xForGlobal(rtIdx));
+                  const stroke =
+                    lvl.kind === 'OTE'
+                      ? isDark
+                        ? '#00E676'
+                        : '#059669'
+                      : lvl.kind === 'EQ'
+                        ? isDark
+                          ? '#38BDF8'
+                          : '#0284C7'
+                        : lvl.kind === 'EDGE'
+                          ? isDark
+                            ? '#CBD5E1'
+                            : '#475569'
+                          : isDark
+                            ? '#F59E0B'
+                            : '#D97706';
+                  return (
+                    <g key={`mfib-${lvl.key}`}>
+                      <line
+                        x1={x1}
+                        x2={width - padRight}
+                        y1={y}
+                        y2={y}
+                        stroke={stroke}
+                        strokeWidth={lvl.kind === 'OTE' || lvl.kind === 'EQ' ? 1.2 : 0.9}
+                        strokeOpacity={0.85}
+                      />
+                      <rect
+                        x={width - padRight - 96}
+                        y={y - 9.5}
+                        width={93}
+                        height={11}
+                        rx={2}
+                        fill={isDark ? 'rgba(11,17,28,0.88)' : 'rgba(255,255,255,0.92)'}
+                      />
+                      <text
+                        x={width - padRight - 5}
+                        y={y - 1.5}
+                        textAnchor="end"
+                        fill={stroke}
+                        fontSize="7.6"
+                        fontWeight={lvl.kind === 'OTE' || lvl.kind === 'EQ' ? '700' : '600'}
+                        fontFamily="IBM Plex Mono, monospace"
+                      >
+                        {lvl.key === '0.5'
+                          ? '0.50 EQ'
+                          : lvl.key === '0.618'
+                            ? '0.618 OTE'
+                            : lvl.key === '0.786'
+                              ? '0.786 OTE'
+                              : lvl.key}{' '}
+                        · {formatAxisPrice(lvl.price, report.currentPrice)}
+                      </text>
+                    </g>
+                  );
+                })}
+            </g>
+          )}
+
+          {/* Monk Volume Imbalance (VI) & SFP / FAILED markers */}
+          {monkReport && layers.monkExtras && (
+            <g>
+              {monkReport.volumeImbalances
+                .filter((vi) => vi.index >= view.startIdx && vi.top >= view.yMin && vi.btm <= view.yMax)
+                .map((vi) => {
+                  const x1 = Math.max(padLeft, xForGlobal(vi.index - 1));
+                  const x2 = Math.min(width - padRight, xForGlobal(vi.index) + stepX * 3);
+                  const yTop = yForPrice(vi.top);
+                  const yBot = yForPrice(vi.btm);
+                  const viColor = isDark ? '#06B2D0' : '#0284C7';
+                  return (
+                    <g key={vi.id}>
+                      <line x1={x1} x2={x2} y1={yTop} y2={yTop} stroke={viColor} strokeWidth={1.1} />
+                      <line x1={x1} x2={x2} y1={yBot} y2={yBot} stroke={viColor} strokeWidth={1.1} />
+                      <text
+                        x={x2 + 2}
+                        y={(yTop + yBot) / 2 + 2.5}
+                        fill={viColor}
+                        fontSize="7.5"
+                        fontWeight="700"
+                        fontFamily="IBM Plex Mono, monospace"
+                      >
+                        VI
+                      </text>
+                    </g>
+                  );
+                })}
+
+              {monkReport.structureEvents
+                .filter(
+                  (ev) =>
+                    (ev.kind === 'SFP' || ev.kind === 'FAILED') &&
+                    ev.index >= view.startIdx &&
+                    (ev.wickPrice ?? ev.price) >= view.yMin &&
+                    (ev.wickPrice ?? ev.price) <= view.yMax,
+                )
+                .slice(-8)
+                .map((ev) => {
+                  const x = xForGlobal(ev.index);
+                  const isBear = ev.direction === 'BEARISH';
+                  const yBase = yForPrice(ev.wickPrice ?? ev.price);
+                  const y = Math.max(padTop + 10, Math.min(padTop + plotH - 4, yBase + (isBear ? -14 : 18)));
+                  const col = ev.kind === 'FAILED' ? (isDark ? '#FB7185' : '#E11D48') : isDark ? '#22D3EE' : '#0891B2';
+                  return (
+                    <text
+                      key={ev.id}
+                      x={x}
+                      y={y}
+                      textAnchor="middle"
+                      fill={col}
+                      fontSize="7.4"
+                      fontWeight="700"
+                      fontFamily="IBM Plex Mono, monospace"
+                    >
+                      {ev.label}
+                    </text>
+                  );
+                })}
+            </g>
+          )}
 
           {/* Current Live Price Line + Axis Tag */}
           <line
