@@ -115,6 +115,7 @@ import {
   type XauUsdAutoRules,
   type XauUsdTradePlan,
 } from './utils/xauusdAutoTrader';
+import { computeTradeifyStatus } from './utils/tradeifyRules';
 import {
   canOpenGoldTrade,
   compactReasonNote,
@@ -176,6 +177,15 @@ const XAU_RULES_KEY = 'liquidity_observer_xau_rules_v1';
 const LEGACY_XAU_RULES_KEY = 'pulsegrid_xau_rules_v1';
 const CRYPTO_RULES_KEY = 'liquidity_observer_crypto_rules_v1';
 const VIEW_MODE_KEY = 'liquidity_observer_view_mode_v1';
+const TRADEIFY_MIGRATION_KEY = 'pulsegrid:tradeify-25k-5pct:v2';
+
+function shouldRunTradeifyReset(): boolean {
+  try {
+    return window.localStorage.getItem(TRADEIFY_MIGRATION_KEY) !== '1';
+  } catch {
+    return false;
+  }
+}
 
 type AppViewMode = 'auto' | 'phone' | 'desktop';
 
@@ -481,9 +491,10 @@ export default function App() {
   const [autoPilot, setAutoPilot] = useState<AutoPilotState>(() => {
     const saved = persisted.autoPilot;
     const today = getTodayKey();
-    if (!saved) {
+    const runReset = shouldRunTradeifyReset();
+    if (!saved || runReset) {
       return {
-        rules: DEFAULT_AUTO_RULES,
+        rules: { ...DEFAULT_AUTO_RULES, enabled: false },
         openPositions: [],
         closedTrades: [],
         dayKey: today,
@@ -500,8 +511,10 @@ export default function App() {
   const oiSummaryRef = useRef<Map<string, OISummaryItem>>(new Map());
 
   // Gold Futures, XAUUSD Spot & Crypto BTC/ETH Auto-Pilot state & live refs
-  const [autoPilotInitialDesk, setAutoPilotInitialDesk] = useState<'equities' | 'gold' | 'xauusd' | 'crypto' | 'mt5'>('equities');
-  const [goldRules, setGoldRules] = useState<GoldAutoRules>(() => loadGoldRules());
+  const [autoPilotInitialDesk, setAutoPilotInitialDesk] = useState<'equities' | 'gold' | 'xauusd' | 'crypto' | 'mt5'>('xauusd');
+  const [goldRules, setGoldRules] = useState<GoldAutoRules>(() =>
+    shouldRunTradeifyReset() ? { ...DEFAULT_GOLD_AUTO_RULES, enabled: false } : loadGoldRules(),
+  );
   const goldRulesRef = useRef(goldRules);
   goldRulesRef.current = goldRules;
   const [goldDeskData, setGoldDeskData] = useState<GoldDeskResponse | null>(null);
@@ -511,7 +524,9 @@ export default function App() {
   const goldNewsRef = useRef<GoldNewsResponse | null>(null);
   goldNewsRef.current = goldNewsData;
 
-  const [xauRules, setXauRules] = useState<XauUsdAutoRules>(() => loadXauRules());
+  const [xauRules, setXauRules] = useState<XauUsdAutoRules>(() =>
+    shouldRunTradeifyReset() ? { ...DEFAULT_XAU_AUTO_RULES, enabled: false } : loadXauRules(),
+  );
   const xauRulesRef = useRef(xauRules);
   xauRulesRef.current = xauRules;
   const [xauVenue, setXauVenue] = useState<GoldVenueCode>('okx_xau');
@@ -521,7 +536,9 @@ export default function App() {
   const xauRef = useRef<XauUsdResponse | null>(null);
   xauRef.current = xauData;
 
-  const [cryptoRules, setCryptoRules] = useState<CryptoAutoRules>(() => loadCryptoRules());
+  const [cryptoRules, setCryptoRules] = useState<CryptoAutoRules>(() =>
+    shouldRunTradeifyReset() ? { ...DEFAULT_CRYPTO_AUTO_RULES, enabled: false } : loadCryptoRules(),
+  );
   const cryptoRulesRef = useRef(cryptoRules);
   cryptoRulesRef.current = cryptoRules;
   const [cryptoData, setCryptoData] = useState<CryptoDeskResponse | null>(null);
@@ -1150,6 +1167,17 @@ export default function App() {
     }
   }, [cryptoRules]);
 
+  // Mark one-time Tradeify 25K 2-Step Lite local reset migration complete after initial render
+  useEffect(() => {
+    try {
+      if (window.localStorage.getItem(TRADEIFY_MIGRATION_KEY) !== '1') {
+        window.localStorage.setItem(TRADEIFY_MIGRATION_KEY, '1');
+      }
+    } catch {
+      // Ignore quota errors
+    }
+  }, []);
+
   // Live COMEX Gold Futures polling & automated entry/exit engine (signed-in accounts)
   const runGoldTick = useCallback(async () => {
     try {
@@ -1455,13 +1483,29 @@ export default function App() {
           timestamp: nowMs,
         }));
 
-        // 2. Auto-entry when XAU Auto: ON, flat, within daily limits & event clear
+        // 2. Auto-entry when XAU Auto: ON, flat, within Tradeify 25K limits & event clear
         const stats = computeXauUsdDailyStats(nextOpen, nextClosed, today);
+        const xauOpenForTradeify = nextOpen.filter(isXauUsdPosition);
+        const xauClosedForTradeify = nextClosed.filter(isXauUsdPosition);
+        const tradeifyStatus = computeTradeifyStatus({
+          stage: rules.tradeifyStage ?? 'phase1',
+          startingBalance: rules.capital,
+          openPositions: xauOpenForTradeify,
+          closedTrades: xauClosedForTradeify,
+          nowMs,
+        });
         const maxLossUsd = (rules.capital * rules.maxDailyLossPct) / 100;
-        const lossHalted = maxLossUsd > 0 && stats.total <= -maxLossUsd;
-        const capHit = stats.tradesTaken >= Math.max(1, Math.round(rules.maxTradesPerDay));
+        const softDailyHalted =
+          rules.softDailyLossGuard === true && maxLossUsd > 0 && stats.total <= -maxLossUsd;
+        const lossHalted = tradeifyStatus.ddSafetyHalted || softDailyHalted;
+        const capHit =
+          stats.tradesTaken >= Math.max(1, Math.round(rules.maxTradesPerDay)) ||
+          tradeifyStatus.consistencyDayCapHit;
+        const weekendBlocked =
+          rules.enforceWeekendFlat !== false && tradeifyStatus.weekendCutoff.blockNewEntries;
+        const cooldownMs = Math.max(5, rules.cooldownMinutes ?? 30) * 60_000;
         const recentXauClose = nextClosed.find(
-          (t) => isAnyGoldPosition(t) && t.closedAt >= nowMs - 5 * 60_000,
+          (t) => isAnyGoldPosition(t) && t.closedAt >= nowMs - cooldownMs,
         );
         const xauGate = evaluation.preferredPlan
           ? canOpenGoldTrade(nextOpen, evaluation.preferredPlan.side)
@@ -1473,6 +1517,7 @@ export default function App() {
           xauGate.allowed &&
           !lossHalted &&
           !capHit &&
+          !weekendBlocked &&
           !recentXauClose &&
           !evaluation.macroBlackout.active &&
           evaluation.preferredPlan?.qualified
@@ -2767,9 +2812,36 @@ export default function App() {
     const today = getTodayKey(nowMs);
     const current = autoPilotRef.current;
     const stats = computeXauUsdDailyStats(current.openPositions, current.closedTrades, today);
+    const tradeifyStatus = computeTradeifyStatus({
+      stage: xauRules.tradeifyStage ?? 'phase1',
+      startingBalance: xauRules.capital,
+      openPositions: current.openPositions.filter(isXauUsdPosition),
+      closedTrades: current.closedTrades.filter(isXauUsdPosition),
+      nowMs,
+    });
+    const maxLossUsd = (xauRules.capital * xauRules.maxDailyLossPct) / 100;
+    const softDailyHalted =
+      xauRules.softDailyLossGuard === true && maxLossUsd > 0 && stats.total <= -maxLossUsd;
+    const weekendBlocked =
+      xauRules.enforceWeekendFlat !== false && tradeifyStatus.weekendCutoff.blockNewEntries;
     const gate = canOpenGoldTrade(current.openPositions, plan.side);
-    if (!gate.allowed || stats.openCount > 0 || stats.tradesTaken >= Math.max(1, Math.round(xauRules.maxTradesPerDay))) {
-      if (gate.blockedReason) {
+    const tradeifyBlockedReason = tradeifyStatus.ddSafetyHalted
+      ? `Tradeify 4% static floor guard active (equity $${tradeifyStatus.equity.toFixed(2)} <= safety halt $${tradeifyStatus.safetyFloor.toFixed(2)}).`
+      : softDailyHalted
+        ? `Soft daily loss stop reached (-${xauRules.maxDailyLossPct}%).`
+        : tradeifyStatus.consistencyDayCapHit
+          ? `Tradeify 50% consistency day cap reached ($${tradeifyStatus.spec.consistencyDayCapUsd}).`
+          : weekendBlocked
+            ? (tradeifyStatus.weekendCutoff.reason ?? 'Weekend holding is prohibited by Tradeify.')
+            : null;
+    if (
+      !gate.allowed ||
+      Boolean(tradeifyBlockedReason) ||
+      stats.openCount > 0 ||
+      stats.tradesTaken >= Math.max(1, Math.round(xauRules.maxTradesPerDay))
+    ) {
+      const reason = tradeifyBlockedReason ?? gate.blockedReason;
+      if (reason) {
         dispatchNotificationEvents([
           {
             id: `xau-blocked-${nowMs}`,
@@ -2780,7 +2852,7 @@ export default function App() {
             threshold: plan.entryPrice,
             observedValue: plan.entryPrice,
             priceAtTrigger: plan.entryPrice,
-            message: compactReasonNote(gate.blockedReason, 280),
+            message: compactReasonNote(reason, 280),
             timestamp: nowMs,
           },
         ]);
@@ -2829,6 +2901,26 @@ export default function App() {
     const currentUid = userRef.current?.uid;
     if (currentUid && (posIds.length > 0 || tradeIds.length > 0)) {
       void deletePaperDataForMarket(currentUid, posIds, tradeIds).catch(() =>
+        setSyncState('error'),
+      );
+    }
+  };
+
+  const handleResetAllAutoPilotEntries = () => {
+    const allPosIds = autoPilot.openPositions.map((p) => p.id);
+    const allTradeIds = autoPilot.closedTrades.map((t) => t.id);
+    setAutoPilot((prev) => ({
+      ...prev,
+      rules: { ...prev.rules, enabled: false },
+      openPositions: [],
+      closedTrades: [],
+    }));
+    setGoldRules((prev) => ({ ...prev, enabled: false }));
+    setCryptoRules((prev) => ({ ...prev, enabled: false }));
+    setXauRules({ ...DEFAULT_XAU_AUTO_RULES, enabled: false });
+    const currentUid = userRef.current?.uid;
+    if (currentUid && (allPosIds.length > 0 || allTradeIds.length > 0)) {
+      void deletePaperDataForMarket(currentUid, allPosIds, allTradeIds).catch(() =>
         setSyncState('error'),
       );
     }
@@ -3419,6 +3511,7 @@ export default function App() {
               onUpdateXauRules={handleUpdateXauRules}
               onExecuteXauPlan={handleExecuteXauPlan}
               onResetXauPaper={handleResetXauPaper}
+              onResetAllEntries={handleResetAllAutoPilotEntries}
               cryptoData={cryptoData}
               cryptoRules={cryptoRules}
               onUpdateCryptoRules={handleUpdateCryptoRules}

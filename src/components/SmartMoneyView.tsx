@@ -27,6 +27,11 @@ import {
   type SmcActionVerdict,
 } from '../utils/smcAnalytics';
 import { mapAppSymbolToTradingView } from '../utils/tradingView';
+import {
+  analyzeSmcEntryModels,
+  type SmcCorrelationContext,
+} from '../utils/smcEntryModels';
+import { SmcEntryModelsPanel } from './SmcEntryModelsPanel';
 import { SmcStructureChart } from './SmcStructureChart';
 
 type SmcTimeframe = '5m' | '15m' | '1H' | '1D';
@@ -307,6 +312,74 @@ export function SmartMoneyView({
     [candles, displayLabel, timeframe, domBuyPct],
   );
 
+  const smtCorrelation = useMemo<SmcCorrelationContext | null>(() => {
+    if (selectedAssetId === 'XAUUSD' && xauData) {
+      const dxy = xauData.relatedAssets.find(
+        (a) =>
+          a.symbol.toUpperCase().includes('DX') ||
+          a.shortLabel.toUpperCase().includes('DXY') ||
+          a.label.toUpperCase().includes('DOLLAR'),
+      );
+      const spotPct = xauData.spot?.changePct;
+      if (dxy && typeof spotPct === 'number' && Number.isFinite(dxy.changePct)) {
+        return {
+          pairLabel: 'DXY',
+          relation: 'inverse',
+          primaryChangePct: spotPct,
+          correlatedChangePct: dxy.changePct,
+          correlatedPrice: dxy.price,
+        };
+      }
+      return null;
+    }
+    if (selectedAssetId === 'BTC-FUT' && cryptoData?.btcFutures && cryptoData?.ethFutures) {
+      return {
+        pairLabel: 'ETH Perp',
+        relation: 'positive',
+        primaryChangePct: cryptoData.btcFutures.changePct,
+        correlatedChangePct: cryptoData.ethFutures.changePct,
+        correlatedPrice: cryptoData.ethFutures.price,
+      };
+    }
+    if (selectedAssetId === 'ETH-FUT' && cryptoData?.ethFutures && cryptoData?.btcFutures) {
+      return {
+        pairLabel: 'BTC Perp',
+        relation: 'positive',
+        primaryChangePct: cryptoData.ethFutures.changePct,
+        correlatedChangePct: cryptoData.btcFutures.changePct,
+        correlatedPrice: cryptoData.btcFutures.price,
+      };
+    }
+    if (selectedAssetId === 'BTC-SPOT' && cryptoData?.btcSpot && cryptoData?.ethSpot) {
+      return {
+        pairLabel: 'ETH Spot',
+        relation: 'positive',
+        primaryChangePct: cryptoData.btcSpot.changePct,
+        correlatedChangePct: cryptoData.ethSpot.changePct,
+        correlatedPrice: cryptoData.ethSpot.price,
+      };
+    }
+    if (selectedAssetId === 'ETH-SPOT' && cryptoData?.ethSpot && cryptoData?.btcSpot) {
+      return {
+        pairLabel: 'BTC Spot',
+        relation: 'positive',
+        primaryChangePct: cryptoData.ethSpot.changePct,
+        correlatedChangePct: cryptoData.btcSpot.changePct,
+        correlatedPrice: cryptoData.btcSpot.price,
+      };
+    }
+    return null;
+  }, [selectedAssetId, xauData, cryptoData]);
+
+  const entryModelsReport = useMemo(
+    () =>
+      analyzeSmcEntryModels(candles, report, timeframe, Date.now(), {
+        correlation: smtCorrelation,
+        domBuyPct,
+      }),
+    [candles, report, timeframe, smtCorrelation, domBuyPct],
+  );
+
   // Build Active Zones Ledger rows (BPR + Breaker + Mitigation + IFVG + OBs + Open FVGs + Unswept Pools)
   const zoneRows = useMemo(() => {
     const px = report.currentPrice || 1;
@@ -494,8 +567,8 @@ export function SmartMoneyView({
 
           {/* Timeframe Switcher */}
           <div className="inline-flex items-center gap-2">
-            <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-              Timeframe
+            <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap">
+              {timeframe === '1H' || timeframe === '1D' ? 'Swing' : 'Intraday'}
             </span>
             <div className="inline-flex items-center rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1725] p-0.5">
               {TIMEFRAMES.map((tf) => {
@@ -763,6 +836,15 @@ export function SmartMoneyView({
 
           {/* Interactive Structure & Liquidity Chart */}
           <SmcStructureChart candles={candles} report={report} isDark={isDark} />
+
+          {/* SMC Liquidity & Time-Price Entry Models (CRT, Turtle Soup, AMD/PO3, Silver Bullet) */}
+          <SmcEntryModelsPanel
+            report={entryModelsReport}
+            currentPrice={report.currentPrice}
+            alertSymbol={alertSymbol}
+            timeframe={timeframe}
+            onOpenAlertModal={onOpenAlertModal}
+          />
 
           {/* Two-Column Institutional Breakdown */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">

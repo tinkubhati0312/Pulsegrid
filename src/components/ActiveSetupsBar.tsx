@@ -10,6 +10,7 @@ import {
   formatInstrumentLabel,
   getActiveLockedEntries,
 } from '../utils/commandIndex';
+import { isEntryAllowedForTimeframeSec } from '../utils/tradeHorizon';
 import type { OrderFlowInstrumentKey } from '../types/market';
 
 interface ActiveSetupsBarProps {
@@ -32,11 +33,18 @@ function fmtCompactPrice(price: number, instrumentKey: OrderFlowInstrumentKey): 
  */
 export function ActiveSetupsBar({ onOpenSetup }: ActiveSetupsBarProps) {
   const [entries, setEntries] = useState<LockedFootprintEntry[]>(() =>
-    getActiveLockedEntries(loadLockedEntryStore()),
+    getActiveLockedEntries(loadLockedEntryStore()).filter((e) =>
+      isEntryAllowedForTimeframeSec(e.timeframeSec),
+    ),
   );
 
   useEffect(() => {
-    const sync = () => setEntries(getActiveLockedEntries(loadLockedEntryStore()));
+    const sync = () =>
+      setEntries(
+        getActiveLockedEntries(loadLockedEntryStore()).filter((e) =>
+          isEntryAllowedForTimeframeSec(e.timeframeSec),
+        ),
+      );
     window.addEventListener(LOCKED_ENTRY_EVENT, sync);
     window.addEventListener('storage', sync);
     return () => {

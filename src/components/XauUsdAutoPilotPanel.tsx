@@ -41,7 +41,13 @@ import {
   type XauUsdTradePlan,
 } from '../utils/xauusdAutoTrader';
 import { canOpenGoldTrade, getActiveGoldExposure } from '../utils/goldGuard';
+import {
+  TRADEIFY_METALS_LEVERAGE,
+  computeTradeifyStatus,
+  type TradeifyStage,
+} from '../utils/tradeifyRules';
 import { GoldEntryLogicCard } from './GoldEntryLogicCard';
+import { TradeifyStatusBar } from './TradeifyStatusBar';
 import { XauUsdDomPanel } from './XauUsdDomPanel';
 
 interface XauUsdAutoPilotPanelProps {
@@ -57,6 +63,7 @@ interface XauUsdAutoPilotPanelProps {
   onExecutePlan: (plan: XauUsdTradePlan) => void;
   onClosePosition: (positionId: string) => void;
   onResetXauPaper: () => void;
+  onResetAllEntries?: () => void;
   onOpenGoldDesk?: () => void;
   mt5Status?: Mt5StatusResponse | null;
   onPunchMt5?: (input: Mt5CreateOrderInput) => Promise<{ ok: boolean; error?: string }>;
@@ -337,6 +344,7 @@ export function XauUsdAutoPilotPanel({
   onExecutePlan,
   onClosePosition,
   onResetXauPaper,
+  onResetAllEntries,
   onOpenGoldDesk,
   mt5Status = null,
   onPunchMt5,
@@ -368,9 +376,25 @@ export function XauUsdAutoPilotPanel({
   );
 
   const spot = data?.spot ?? null;
+  const tradeifyStatus = useMemo(
+    () =>
+      computeTradeifyStatus({
+        stage: rules.tradeifyStage ?? 'phase1',
+        startingBalance: rules.capital,
+        openPositions: xauOpen,
+        closedTrades: xauClosed,
+      }),
+    [rules.tradeifyStage, rules.capital, xauOpen, xauClosed],
+  );
+  const softDailyGuard = rules.softDailyLossGuard === true;
   const maxDailyLossUsd = (rules.capital * rules.maxDailyLossPct) / 100;
-  const lossHalted = maxDailyLossUsd > 0 && dailyStats.total <= -maxDailyLossUsd;
-  const tradeCapHit = dailyStats.tradesTaken >= Math.max(1, Math.round(rules.maxTradesPerDay));
+  const lossHalted =
+    tradeifyStatus.ddSafetyHalted ||
+    (softDailyGuard && maxDailyLossUsd > 0 && dailyStats.total <= -maxDailyLossUsd);
+  const tradeCapHit =
+    tradeifyStatus.consistencyDayCapHit ||
+    dailyStats.tradesTaken >= Math.max(1, Math.round(rules.maxTradesPerDay));
+  const weekendBlocked = rules.enforceWeekendFlat !== false && tradeifyStatus.weekendCutoff.blockNewEntries;
   const goldExposure = useMemo(
     () => getActiveGoldExposure(openPositions),
     [openPositions],
@@ -452,7 +476,7 @@ export function XauUsdAutoPilotPanel({
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
             <Activity className="w-4 h-4 text-amber-500 shrink-0" aria-hidden="true" />
             <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-              XAUUSD Spot Auto-Pilot &amp; DOM
+              Tradeify 25K CFD · XAUUSD Auto-Pilot
             </h2>
             {spot && (
               <div className="inline-flex items-baseline gap-2 font-mono-num">
@@ -466,7 +490,7 @@ export function XauUsdAutoPilotPanel({
             )}
           </div>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Institutional Spot XAU/USD (Swissquote BBO) + 10-layer live DOM order book with automated Pullback, Breakout, and DOM Scalp execution.
+            Tradeify FX 2-Step Lite ($25K · Static 4% DD · 1:15 Metals) — strict confirmed-only XAU/USD entries; all other engines paused.
           </p>
         </div>
 
@@ -565,14 +589,25 @@ export function XauUsdAutoPilotPanel({
 
           <button
             type="button"
-            onClick={onResetXauPaper}
+            onClick={() => (onResetAllEntries ? onResetAllEntries() : onResetXauPaper())}
+            title="Clear all open positions & history and reset to Tradeify $25K"
             className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:border-rose-400 whitespace-nowrap shrink-0"
           >
             <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-            Reset
+            Clear All &amp; Reset
           </button>
         </div>
       </div>
+
+      {/* Official Tradeify FX CFD 25K 2-Step Lite Rules & Live Compliance Meter */}
+      <TradeifyStatusBar
+        status={tradeifyStatus}
+        onChangeStage={(stage: TradeifyStage) => onUpdateRules({ tradeifyStage: stage })}
+        softDailyLossGuard={softDailyGuard}
+        maxDailyLossPct={rules.maxDailyLossPct}
+        maxSpreadUsd={rules.maxSpreadUsd ?? 0.6}
+        cooldownMinutes={rules.cooldownMinutes ?? 30}
+      />
 
       {mt5Notice && (
         <div
@@ -612,7 +647,15 @@ export function XauUsdAutoPilotPanel({
         <div className="p-3 rounded-lg border border-rose-500/40 bg-rose-50 dark:bg-rose-500/10 flex items-center gap-2.5 text-xs text-rose-700 dark:text-rose-300">
           <ShieldAlert className="w-4 h-4 shrink-0" aria-hidden="true" />
           <span>
-            <strong>XAUUSD Daily Loss Limit Hit ({rules.maxDailyLossPct}%).</strong> New automated entries paused; open positions remain monitored.
+            {tradeifyStatus.ddSafetyHalted ? (
+              <>
+                <strong>Tradeify Static 4% DD Guard Active.</strong> Live equity ${tradeifyStatus.equity.toFixed(2)} reached safety halt ${tradeifyStatus.safetyFloor.toFixed(2)} (hard floor ${tradeifyStatus.staticFloor.toFixed(2)}).
+              </>
+            ) : (
+              <>
+                <strong>Soft Daily Loss Guard Hit ({rules.maxDailyLossPct}% / ${maxDailyLossUsd.toFixed(0)}).</strong> Official Tradeify 2-Step Lite daily limit is None — this optional guard protects your $1,000 static floor.
+              </>
+            )}
           </span>
         </div>
       )}
@@ -655,9 +698,36 @@ export function XauUsdAutoPilotPanel({
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-              XAUUSD Risk, Leverage &amp; DOM Rules
+              Tradeify FX 25K 2-Step Lite · Risk &amp; Anti-Noise Rules
             </h3>
             <div className="flex flex-wrap items-center gap-4 text-xs text-slate-700 dark:text-slate-300">
+              <label className="inline-flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={rules.strictConfluenceOnly !== false}
+                  onChange={(e) => onUpdateRules({ strictConfluenceOnly: e.target.checked })}
+                  className="rounded border-slate-300 dark:border-slate-600 text-amber-500 focus:ring-amber-500"
+                />
+                Strict 5/5 confluence (Macro+DXY+DOM+Spread)
+              </label>
+              <label className="inline-flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={rules.enforceWeekendFlat !== false}
+                  onChange={(e) => onUpdateRules({ enforceWeekendFlat: e.target.checked })}
+                  className="rounded border-slate-300 dark:border-slate-600 text-amber-500 focus:ring-amber-500"
+                />
+                Friday auto-flat (no weekend hold)
+              </label>
+              <label className="inline-flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={softDailyGuard}
+                  onChange={(e) => onUpdateRules({ softDailyLossGuard: e.target.checked })}
+                  className="rounded border-slate-300 dark:border-slate-600 text-blue-600 focus:ring-blue-500"
+                />
+                Optional soft daily stop (Rule: No limit)
+              </label>
               <label className="inline-flex items-center gap-2 cursor-pointer">
                 <input
                   type="checkbox"
@@ -667,15 +737,6 @@ export function XauUsdAutoPilotPanel({
                 />
                 Exit on DXY + US10Y flip
               </label>
-              <label className="inline-flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={rules.exitOnDomFlip}
-                  onChange={(e) => onUpdateRules({ exitOnDomFlip: e.target.checked })}
-                  className="rounded border-slate-300 dark:border-slate-600 text-blue-600 focus:ring-blue-500"
-                />
-                Exit on extreme DOM flip (68%+)
-              </label>
             </div>
           </div>
 
@@ -683,16 +744,15 @@ export function XauUsdAutoPilotPanel({
             <label className="space-y-1 text-[11px] text-slate-500 dark:text-slate-400">
               <span className="block">Strategy</span>
               <select
-                value={rules.strategyMode}
+                value={rules.strategyMode === 'dom_scalp' ? 'auto' : rules.strategyMode}
                 onChange={(e) =>
                   onUpdateRules({ strategyMode: e.target.value as XauStrategyMode })
                 }
                 className="w-full px-2 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100"
               >
-                <option value="auto">Auto (Best)</option>
+                <option value="auto">Auto (Intraday &amp; Swing)</option>
                 <option value="pullback">Pullback Only</option>
                 <option value="breakout">Breakout Only</option>
-                <option value="dom_scalp">DOM Scalp</option>
               </select>
             </label>
             <label className="space-y-1 text-[11px] text-slate-500 dark:text-slate-400">
@@ -712,12 +772,16 @@ export function XauUsdAutoPilotPanel({
               <span className="block">Leverage</span>
               <select
                 value={rules.leverage}
-                onChange={(e) => onUpdateRules({ leverage: Number(e.target.value) || 100 })}
+                onChange={(e) =>
+                  onUpdateRules({ leverage: Number(e.target.value) || TRADEIFY_METALS_LEVERAGE })
+                }
                 className="w-full px-2 py-1.5 text-xs font-mono-num rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100"
               >
+                <option value={15}>1:15 (Tradeify Metals)</option>
                 <option value={20}>1:20</option>
+                <option value={30}>1:30 (Indices)</option>
                 <option value={50}>1:50</option>
-                <option value={100}>1:100</option>
+                <option value={100}>1:100 (Forex)</option>
               </select>
             </label>
             <label className="space-y-1 text-[11px] text-slate-500 dark:text-slate-400">
@@ -788,17 +852,85 @@ export function XauUsdAutoPilotPanel({
               <span className="block">Event Guard (m)</span>
               <input
                 type="number"
-                min={0}
+                min={rules.tradeifyStage === 'funded' ? 5 : 0}
                 max={120}
                 step={5}
                 value={rules.eventBlackoutMin}
                 onChange={(e) =>
                   onUpdateRules({
-                    eventBlackoutMin: Math.min(180, Math.max(0, Math.round(Number(e.target.value) || 30))),
+                    eventBlackoutMin: Math.min(
+                      180,
+                      Math.max(
+                        rules.tradeifyStage === 'funded' ? 5 : 0,
+                        Math.round(Number(e.target.value) || 0),
+                      ),
+                    ),
                   })
                 }
                 className="w-full px-2 py-1.5 text-xs font-mono-num rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100"
               />
+            </label>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
+            <label className="space-y-1 text-[11px] text-slate-500 dark:text-slate-400">
+              <span className="block">Min Macro Score</span>
+              <input
+                type="number"
+                min={15}
+                max={75}
+                step={5}
+                value={rules.minSentimentScore}
+                onChange={(e) =>
+                  onUpdateRules({
+                    minSentimentScore: Math.min(80, Math.max(10, Math.round(Number(e.target.value) || 25))),
+                  })
+                }
+                className="w-full px-2 py-1.5 text-xs font-mono-num rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+              />
+            </label>
+            <label className="space-y-1 text-[11px] text-slate-500 dark:text-slate-400">
+              <span className="block">Max Spread ($)</span>
+              <input
+                type="number"
+                min={0.2}
+                max={3}
+                step={0.1}
+                value={rules.maxSpreadUsd ?? 0.6}
+                onChange={(e) =>
+                  onUpdateRules({
+                    maxSpreadUsd: Math.min(5, Math.max(0.1, Number(e.target.value) || 0.6)),
+                  })
+                }
+                className="w-full px-2 py-1.5 text-xs font-mono-num rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+              />
+            </label>
+            <label className="space-y-1 text-[11px] text-slate-500 dark:text-slate-400">
+              <span className="block">Cooldown (min)</span>
+              <input
+                type="number"
+                min={5}
+                max={240}
+                step={5}
+                value={rules.cooldownMinutes ?? 30}
+                onChange={(e) =>
+                  onUpdateRules({
+                    cooldownMinutes: Math.min(240, Math.max(5, Math.round(Number(e.target.value) || 30))),
+                  })
+                }
+                className="w-full px-2 py-1.5 text-xs font-mono-num rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+              />
+            </label>
+            <label className="space-y-1 text-[11px] text-slate-500 dark:text-slate-400">
+              <span className="block">Program Stage</span>
+              <select
+                value={rules.tradeifyStage ?? 'phase1'}
+                onChange={(e) => onUpdateRules({ tradeifyStage: e.target.value as TradeifyStage })}
+                className="w-full px-2 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+              >
+                <option value="phase1">Phase 1 (5% / $1.25K)</option>
+                <option value="phase2">Phase 2 (5% / $1.25K)</option>
+                <option value="funded">Funded (Daily Payout)</option>
+              </select>
             </label>
           </div>
         </section>
@@ -1106,7 +1238,11 @@ export function XauUsdAutoPilotPanel({
             {confirmedXauPlans.map((plan) => {
               const entryGate = canOpenGoldTrade(openPositions, plan.side);
               const canEnter =
-                entryGate.allowed && !lossHalted && !tradeCapHit && !xauEval.macroBlackout.active;
+                entryGate.allowed &&
+                !lossHalted &&
+                !tradeCapHit &&
+                !weekendBlocked &&
+                !xauEval.macroBlackout.active;
               const sideCls =
                 plan.side === 'BUY'
                   ? 'text-emerald-600 dark:text-emerald-400'
@@ -1296,7 +1432,11 @@ export function XauUsdAutoPilotPanel({
                 {confirmedXauPlans.map((plan) => {
                   const entryGate = canOpenGoldTrade(openPositions, plan.side);
                   const canEnter =
-                    entryGate.allowed && !lossHalted && !tradeCapHit && !xauEval.macroBlackout.active;
+                    entryGate.allowed &&
+                    !lossHalted &&
+                    !tradeCapHit &&
+                    !weekendBlocked &&
+                    !xauEval.macroBlackout.active;
                   const sideCls =
                     plan.side === 'BUY'
                       ? 'text-emerald-600 dark:text-emerald-400'

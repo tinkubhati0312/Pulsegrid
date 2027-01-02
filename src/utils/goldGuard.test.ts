@@ -151,13 +151,10 @@ test('XAUUSD blocks opposing DOM_SCALP when macro bias is bearish and populates 
   };
 
   const res = evaluateXauUsdAutoPilot(xauData, EMPTY_NEWS, DEFAULT_XAU_AUTO_RULES, 1_700_000_000_000);
-  const domScalp = res.plans.find((p) => p.kind === 'DOM_SCALP')!;
-  assert.equal(domScalp.side, 'BUY');
-  assert.equal(domScalp.qualified, false); // Opposes bearish macro bias!
-  assert.ok(domScalp.explanationTitle.includes('Blocked'));
-  assert.ok(domScalp.explanationSummary.includes('refuses to flip'));
-  assert.equal(domScalp.explanationSteps.length, 5);
+  assert.equal(res.plans.some((p) => p.kind === 'DOM_SCALP'), false);
+  assert.equal(res.plans.length, 2);
   assert.ok(res.preferredPlan?.side === 'SELL');
+  assert.equal(res.preferredPlan?.explanationSteps.length, 5);
   assert.ok((res.preferredPlan?.reason.length ?? 0) <= 232);
 });
 

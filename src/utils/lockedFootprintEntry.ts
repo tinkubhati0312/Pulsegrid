@@ -7,6 +7,7 @@ import type {
   VcpSourceKind,
   VcpStage,
 } from './orderFlowVcp';
+import { isEntryAllowedForTimeframeSec } from './tradeHorizon';
 
 export const LOCKED_FOOTPRINT_STORAGE_KEY = 'pulsegrid:locked-footprint-entries:v1';
 const RELOCK_COOLDOWN_MS = 60_000;
@@ -301,6 +302,7 @@ export function reconcileLockedFootprintEntry(
   // Case 2: No active locked entry -> lock a brand-new confirmed VCP setup
   const { plan } = liveVcp;
   if (
+    isEntryAllowedForTimeframeSec(timeframeSec) &&
     liveVcp.isConfirmed &&
     plan.isActivePrint &&
     (plan.direction === 'BUY' || plan.direction === 'SELL') &&
@@ -415,8 +417,16 @@ export function loadLockedEntryStore(): LockedEntryStore {
     const raw = window.localStorage.getItem(LOCKED_FOOTPRINT_STORAGE_KEY);
     if (!raw) return createEmptyLockedEntryStore();
     const parsed = JSON.parse(raw) as Partial<LockedEntryStore>;
+    const rawActive =
+      parsed && typeof parsed.active === 'object' && parsed.active ? parsed.active : {};
+    const filteredActive: Record<string, LockedFootprintEntry> = {};
+    for (const [k, v] of Object.entries(rawActive)) {
+      if (v && isEntryAllowedForTimeframeSec(v.timeframeSec)) {
+        filteredActive[k] = v;
+      }
+    }
     return {
-      active: parsed && typeof parsed.active === 'object' && parsed.active ? parsed.active : {},
+      active: filteredActive,
       lastClosed:
         parsed && typeof parsed.lastClosed === 'object' && parsed.lastClosed
           ? parsed.lastClosed

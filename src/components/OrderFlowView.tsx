@@ -33,6 +33,11 @@ import {
   mergeOrderFlowTrades,
   shouldFetchFullSnapshot,
 } from '../utils/orderFlowMerge';
+import {
+  getHorizonForTimeframeSec,
+  getHorizonLabel,
+  isEntryAllowedForTimeframeSec,
+} from '../utils/tradeHorizon';
 
 interface AssetItem {
   key: OrderFlowInstrumentKey;
@@ -108,7 +113,7 @@ export function OrderFlowView({
     initialInstrument ?? 'BTC-FUT',
   );
   const [timeframeSec, setTimeframeSec] = useState<OrderFlowTimeframeSec>(
-    initialTimeframeSec ?? (initialInstrument === 'XAUUSD' ? 15 : 60),
+    initialTimeframeSec ?? 300,
   );
   const [tickSize, setTickSize] = useState<number>(() =>
     getDefaultTickStep(
@@ -282,17 +287,24 @@ export function OrderFlowView({
 
   // Fetch real live OHLCV candles matching selected bar timeframe (aggregate 3x 1m for 3m, 4x 1H for 4H)
   const vcpTimeframeLabel =
-    timeframeSec === 60
-      ? '1m'
-      : timeframeSec === 180
-        ? '3m'
-        : timeframeSec === 900
-          ? '15m'
-          : timeframeSec === 3600
-            ? '1H'
-            : timeframeSec === 14400
-              ? '4H'
-              : '5m';
+    timeframeSec === 15
+      ? '15s'
+      : timeframeSec === 30
+        ? '30s'
+        : timeframeSec === 60
+          ? '1m'
+          : timeframeSec === 180
+            ? '3m'
+            : timeframeSec === 900
+              ? '15m'
+              : timeframeSec === 3600
+                ? '1H'
+                : timeframeSec === 14400
+                  ? '4H'
+                  : '5m';
+  const entryHorizon = getHorizonForTimeframeSec(timeframeSec);
+  const entryHorizonAllowed = isEntryAllowedForTimeframeSec(timeframeSec);
+  const entryHorizonLabel = getHorizonLabel(entryHorizon);
 
   useEffect(() => {
     let cancelled = false;
@@ -374,8 +386,9 @@ export function OrderFlowView({
   const activeLockedEntry = lockedStore.active[activeLockKey] ?? null;
   const activeLastClosed = lockedStore.lastClosed[activeLockKey] ?? null;
 
-  // Lock confirmed Footprint VCP entries and keep them active through pullbacks until SL or TP2 hits
+  // Lock confirmed Footprint VCP entries on Intraday & Swing timeframes only; keep active until SL or TP2 hits
   useEffect(() => {
+    if (!entryHorizonAllowed) return;
     if (!data || !Number.isFinite(data.lastPrice) || data.lastPrice <= 0) return;
     setLockedStore((prev) => {
       const result = reconcileLockedFootprintEntry({
@@ -391,7 +404,7 @@ export function OrderFlowView({
       saveLockedEntryStore(result.store);
       return result.store;
     });
-  }, [data, report.vcp, selectedKey, timeframeSec, vcpTimeframeLabel]);
+  }, [data, report.vcp, selectedKey, timeframeSec, vcpTimeframeLabel, entryHorizonAllowed]);
 
   const handleClearLocked = useCallback(() => {
     setLockedStore((prev) => {
@@ -702,9 +715,11 @@ export function OrderFlowView({
             unit={data.unit}
             totalBarCount={report.totalBarCount}
             timeframeLabel={vcpTimeframeLabel}
+            horizonLabel={entryHorizonLabel}
+            entryHorizonAllowed={entryHorizonAllowed}
             currentPrice={data.lastPrice}
-            lockedEntry={activeLockedEntry}
-            lastClosed={activeLastClosed}
+            lockedEntry={entryHorizonAllowed ? activeLockedEntry : null}
+            lastClosed={entryHorizonAllowed ? activeLastClosed : null}
             onClearLocked={handleClearLocked}
             onDismissClosed={handleDismissClosed}
           />

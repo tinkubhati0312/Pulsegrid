@@ -3048,9 +3048,31 @@ app.post('/api/mt5/bridge/ack', (req, res) => {
 
 async function startServer() {
   if (!IS_PROD) {
+    process.env.DISABLE_HMR = 'true';
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      plugins: [
+        {
+          name: 'disable-vite-client-ws',
+          apply: 'serve',
+          enforce: 'post',
+          transform(code, id) {
+            if (id.includes('vite/dist/client/client')) {
+              return code
+                .replace(
+                  'transport.connect(createHMRHandler(handleMessage));',
+                  '/* WebSocket HMR disabled in middleware mode */',
+                )
+                .replace(
+                  'else throw new SendBeforeConnectError("send was called before connect");',
+                  'else return;',
+                );
+            }
+            return null;
+          },
+        },
+      ],
+      server: { middlewareMode: true, ws: false, hmr: false, watch: null },
       appType: 'spa',
     });
     app.use(vite.middlewares);

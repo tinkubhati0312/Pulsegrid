@@ -157,7 +157,7 @@ test('computeDomWallStats computes microprice, walls, notional liquidity, and im
   assert.ok(stats.bidAskRatio > 2);
 });
 
-test('evaluateXauUsdAutoPilot triggers breakout short and DOM scalp when aligned', () => {
+test('evaluateXauUsdAutoPilot emits only Intraday & Swing Pullback/Breakout plans (no DOM_SCALP)', () => {
   const data = makeXauData({
     price: 3556.0,
     dayLow: 3556.0,
@@ -167,18 +167,23 @@ test('evaluateXauUsdAutoPilot triggers breakout short and DOM scalp when aligned
   });
   const evalRes = evaluateXauUsdAutoPilot(data, EMPTY_NEWS, DEFAULT_XAU_AUTO_RULES, 1_700_000_000_000);
   assert.equal(evalRes.bias, 'bearish');
-  assert.equal(evalRes.plans.length, 3);
+  assert.equal(evalRes.plans.length, 2);
+  assert.equal(evalRes.plans.some((p) => p.kind === 'DOM_SCALP'), false);
 
   const breakout = evalRes.plans.find((p) => p.kind === 'BREAKOUT')!;
   assert.equal(breakout.side, 'SELL');
   assert.equal(breakout.triggered, true);
   assert.equal(breakout.qualified, true);
-
-  const domScalp = evalRes.plans.find((p) => p.kind === 'DOM_SCALP')!;
-  assert.equal(domScalp.side, 'SELL');
-  assert.equal(domScalp.triggered, true);
-  assert.equal(domScalp.qualified, true);
   assert.equal(evalRes.preferredPlan?.kind, 'BREAKOUT');
+
+  // Legacy saved 'dom_scalp' mode safely routes to Intraday/Swing Auto
+  const legacyRes = evaluateXauUsdAutoPilot(
+    data,
+    EMPTY_NEWS,
+    { ...DEFAULT_XAU_AUTO_RULES, strategyMode: 'dom_scalp' },
+    1_700_000_000_000,
+  );
+  assert.equal(legacyRes.preferredPlan?.kind, 'BREAKOUT');
 });
 
 test('evaluateXauUsdAutoPilot flags DOM divergence and blocks entries during high-impact blackout', () => {

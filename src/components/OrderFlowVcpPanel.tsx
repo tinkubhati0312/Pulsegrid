@@ -29,6 +29,8 @@ interface OrderFlowVcpPanelProps {
   unit: string;
   totalBarCount: number;
   timeframeLabel?: string;
+  horizonLabel?: string;
+  entryHorizonAllowed?: boolean;
   currentPrice?: number;
   lockedEntry?: LockedFootprintEntry | null;
   lastClosed?: ClosedFootprintEntry | null;
@@ -88,6 +90,8 @@ export function OrderFlowVcpPanel({
   unit,
   totalBarCount,
   timeframeLabel = '5m',
+  horizonLabel = 'Intraday',
+  entryHorizonAllowed = true,
   currentPrice,
   lockedEntry = null,
   lastClosed = null,
@@ -97,13 +101,16 @@ export function OrderFlowVcpPanel({
   const [copied, setCopied] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
 
-  // When a confirmed entry is locked, it remains displayed with its original Entry / SL / TP1 / TP2
-  // until SL or TP2 hits — even if live price pulls back or liveVcp temporarily unconfirms.
+  // When a confirmed entry is locked on an Intraday/Swing timeframe, keep it displayed with its
+  // original Entry / SL / TP1 / TP2 until SL or TP2 hits. Scalp timeframes (< 5m) are view-only.
+  const effectiveLockedEntry = entryHorizonAllowed ? lockedEntry : null;
   const hasActivePlan = Boolean(
-    lockedEntry || (vcp.isConfirmed && vcp.plan.isActivePrint && vcp.plan.direction !== 'WAIT'),
+    entryHorizonAllowed &&
+      (effectiveLockedEntry ||
+        (vcp.isConfirmed && vcp.plan.isActivePrint && vcp.plan.direction !== 'WAIT')),
   );
 
-  const displayedStage: VcpStage = lockedEntry ? lockedEntry.stage : vcp.stage;
+  const displayedStage: VcpStage = effectiveLockedEntry ? effectiveLockedEntry.stage : vcp.stage;
   const badge = stageBadge(displayedStage);
 
   const displayedPlan = lockedEntry
@@ -215,9 +222,13 @@ export function OrderFlowVcpPanel({
               VCP Pattern Analysis &amp; Trade Plan
             </h2>
             <span
-              className={`px-2 py-0.5 text-[10px] font-semibold tracking-wide rounded border ${badge.tone}`}
+              className={`px-2 py-0.5 text-[10px] font-semibold tracking-wide rounded border ${
+                entryHorizonAllowed
+                  ? badge.tone
+                  : 'text-slate-600 dark:text-slate-300 bg-slate-500/10 border-slate-300 dark:border-slate-700'
+              }`}
             >
-              {badge.text}
+              {entryHorizonAllowed ? `${horizonLabel} · ${badge.text}` : `${timeframeLabel} · SCALP VIEW ONLY`}
             </span>
             {hasActivePlan && (
               <span
@@ -230,7 +241,7 @@ export function OrderFlowVcpPanel({
                 CONFIRMED {displayedPlan.direction}
               </span>
             )}
-            {lockStatusPill && (
+            {entryHorizonAllowed && lockStatusPill && (
               <span
                 className={`inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold tracking-wide rounded border ${lockStatusPill.tone}`}
               >
@@ -240,14 +251,21 @@ export function OrderFlowVcpPanel({
             )}
           </div>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            {displayedHeadline} ·{' '}
-            {vcp.sourceKind === 'candles_5m'
-              ? `${vcp.analyzedBarCount} live ${timeframeLabel} candles + real-time flow`
-              : `${Math.max(totalBarCount, vcp.analyzedBarCount)} live footprint bar${Math.max(totalBarCount, vcp.analyzedBarCount) === 1 ? '' : 's'}`}{' '}
-            · Quality {displayedScore}/100
+            {entryHorizonAllowed ? (
+              <>
+                {displayedHeadline} ·{' '}
+                {vcp.sourceKind === 'candles_5m'
+                  ? `${vcp.analyzedBarCount} live ${timeframeLabel} candles + real-time flow`
+                  : `${Math.max(totalBarCount, vcp.analyzedBarCount)} live footprint bar${Math.max(totalBarCount, vcp.analyzedBarCount) === 1 ? '' : 's'}`}{' '}
+                · Quality {displayedScore}/100
+              </>
+            ) : (
+              `Entries shown for Intraday (5m, 15m) & Swing (1H, 4H) trades only — switch Bar to inspect signals.`
+            )}
           </p>
         </div>
 
+        {entryHorizonAllowed && (
         <div className="flex items-center gap-2 shrink-0 flex-wrap">
           {displayedTightnessRatio !== null && (
             <span className="text-[11px] font-mono-num text-slate-600 dark:text-slate-300 px-2 py-1 rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B111C]">
@@ -275,7 +293,7 @@ export function OrderFlowVcpPanel({
               {copied ? 'Copied' : 'Copy Levels'}
             </button>
           )}
-          {lockedEntry && onClearLocked && (
+          {effectiveLockedEntry && onClearLocked && (
             <button
               type="button"
               onClick={onClearLocked}
@@ -300,10 +318,11 @@ export function OrderFlowVcpPanel({
             )}
           </button>
         </div>
+        )}
       </div>
 
-      {/* Body — auto-expanded when confirmed/locked or recently closed; collapsed by default when idle to keep Footprint chart above the fold */}
-      {(hasActivePlan || detailsOpen || (!lockedEntry && Boolean(lastClosed))) && (
+      {/* Body — auto-expanded when confirmed/locked or recently closed; hidden on scalp view-only timeframes */}
+      {entryHorizonAllowed && (hasActivePlan || detailsOpen || (!effectiveLockedEntry && Boolean(lastClosed))) && (
       <div className="p-4 space-y-4">
         {/* Recently closed notice when a previously locked entry hit SL or TP2 */}
         {!lockedEntry && lastClosed && (

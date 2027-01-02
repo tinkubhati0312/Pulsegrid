@@ -103,12 +103,12 @@ describe('lockedFootprintEntry', () => {
     const store0 = createEmptyLockedEntryStore();
     const t0 = 1_700_000_000_000;
 
-    // 1. Confirmation arrives at price 101.2
+    // 1. Confirmation arrives at price 101.2 on 5m (Intraday)
     const r1 = reconcileLockedFootprintEntry({
       store: store0,
       instrumentKey: 'BTC-FUT',
-      timeframeSec: 60,
-      timeframeLabel: '1m',
+      timeframeSec: 300,
+      timeframeLabel: '5m',
       liveVcp: makeConfirmedBuyVcp(),
       currentPrice: 101.2,
       nowMs: t0,
@@ -124,8 +124,8 @@ describe('lockedFootprintEntry', () => {
     const r2 = reconcileLockedFootprintEntry({
       store: r1.store,
       instrumentKey: 'BTC-FUT',
-      timeframeSec: 60,
-      timeframeLabel: '1m',
+      timeframeSec: 300,
+      timeframeLabel: '5m',
       liveVcp: makeVcp(),
       currentPrice: 98.5,
       nowMs: t0 + 15_000,
@@ -147,8 +147,8 @@ describe('lockedFootprintEntry', () => {
     const locked = reconcileLockedFootprintEntry({
       store: createEmptyLockedEntryStore(),
       instrumentKey: 'XAUUSD',
-      timeframeSec: 15,
-      timeframeLabel: '15s',
+      timeframeSec: 900,
+      timeframeLabel: '15m',
       liveVcp: makeConfirmedBuyVcp(),
       currentPrice: 101,
       nowMs: t0,
@@ -158,8 +158,8 @@ describe('lockedFootprintEntry', () => {
     const afterTp1 = reconcileLockedFootprintEntry({
       store: locked.store,
       instrumentKey: 'XAUUSD',
-      timeframeSec: 15,
-      timeframeLabel: '15s',
+      timeframeSec: 900,
+      timeframeLabel: '15m',
       liveVcp: makeVcp(),
       currentPrice: 109.5,
       nowMs: t0 + 10_000,
@@ -172,8 +172,8 @@ describe('lockedFootprintEntry', () => {
     const retestAfterTp1 = reconcileLockedFootprintEntry({
       store: afterTp1.store,
       instrumentKey: 'XAUUSD',
-      timeframeSec: 15,
-      timeframeLabel: '15s',
+      timeframeSec: 900,
+      timeframeLabel: '15m',
       liveVcp: makeVcp(),
       currentPrice: 104,
       nowMs: t0 + 20_000,
@@ -185,8 +185,8 @@ describe('lockedFootprintEntry', () => {
     const afterTp2 = reconcileLockedFootprintEntry({
       store: retestAfterTp1.store,
       instrumentKey: 'XAUUSD',
-      timeframeSec: 15,
-      timeframeLabel: '15s',
+      timeframeSec: 900,
+      timeframeLabel: '15m',
       liveVcp: makeVcp(),
       currentPrice: 114.2,
       nowMs: t0 + 30_000,
@@ -202,8 +202,8 @@ describe('lockedFootprintEntry', () => {
     const locked = reconcileLockedFootprintEntry({
       store: createEmptyLockedEntryStore(),
       instrumentKey: 'BTC-FUT',
-      timeframeSec: 60,
-      timeframeLabel: '1m',
+      timeframeSec: 3600,
+      timeframeLabel: '1H',
       liveVcp: makeConfirmedBuyVcp(),
       currentPrice: 101,
       nowMs: t0,
@@ -213,8 +213,8 @@ describe('lockedFootprintEntry', () => {
     const ignoredPreLock = reconcileLockedFootprintEntry({
       store: locked.store,
       instrumentKey: 'BTC-FUT',
-      timeframeSec: 60,
-      timeframeLabel: '1m',
+      timeframeSec: 3600,
+      timeframeLabel: '1H',
       liveVcp: makeVcp(),
       currentPrice: 100,
       trades: [{ price: 90, ts: t0 - 5_000 }],
@@ -227,8 +227,8 @@ describe('lockedFootprintEntry', () => {
     const hitSl = reconcileLockedFootprintEntry({
       store: ignoredPreLock.store,
       instrumentKey: 'BTC-FUT',
-      timeframeSec: 60,
-      timeframeLabel: '1m',
+      timeframeSec: 3600,
+      timeframeLabel: '1H',
       liveVcp: makeVcp(),
       currentPrice: 97,
       trades: [{ price: 95.8, ts: t0 + 6_000 }],
@@ -310,9 +310,9 @@ describe('lockedFootprintEntry', () => {
     assert.equal(cleared.active[key], undefined);
   });
 
-  it('keeps separate locked entries per instrument and timeframe', () => {
+  it('keeps separate locked entries per instrument and Intraday/Swing timeframe and ignores scalp timeframes', () => {
     const t0 = 1_700_000_000_000;
-    const r1 = reconcileLockedFootprintEntry({
+    const scalpBlocked = reconcileLockedFootprintEntry({
       store: createEmptyLockedEntryStore(),
       instrumentKey: 'BTC-FUT',
       timeframeSec: 60,
@@ -321,18 +321,30 @@ describe('lockedFootprintEntry', () => {
       currentPrice: 101,
       nowMs: t0,
     });
+    assert.equal(scalpBlocked.activeEntry, null);
+    assert.equal(scalpBlocked.changed, false);
+
+    const r1 = reconcileLockedFootprintEntry({
+      store: scalpBlocked.store,
+      instrumentKey: 'BTC-FUT',
+      timeframeSec: 300,
+      timeframeLabel: '5m',
+      liveVcp: makeConfirmedBuyVcp(),
+      currentPrice: 101,
+      nowMs: t0,
+    });
     const r2 = reconcileLockedFootprintEntry({
       store: r1.store,
       instrumentKey: 'XAUUSD',
-      timeframeSec: 15,
-      timeframeLabel: '15s',
+      timeframeSec: 3600,
+      timeframeLabel: '1H',
       liveVcp: makeConfirmedSellVcp(),
       currentPrice: 98.5,
       nowMs: t0,
     });
-    assert.ok(r2.store.active['BTC-FUT__60']);
-    assert.ok(r2.store.active['XAUUSD__15']);
-    assert.equal(r2.store.active['BTC-FUT__60'].direction, 'BUY');
-    assert.equal(r2.store.active['XAUUSD__15'].direction, 'SELL');
+    assert.ok(r2.store.active['BTC-FUT__300']);
+    assert.ok(r2.store.active['XAUUSD__3600']);
+    assert.equal(r2.store.active['BTC-FUT__300'].direction, 'BUY');
+    assert.equal(r2.store.active['XAUUSD__3600'].direction, 'SELL');
   });
 });

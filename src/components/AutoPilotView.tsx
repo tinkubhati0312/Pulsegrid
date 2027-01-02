@@ -98,6 +98,7 @@ interface AutoPilotViewProps {
   onUpdateXauRules?: (patch: Partial<XauUsdAutoRules>) => void;
   onExecuteXauPlan?: (plan: XauUsdTradePlan) => void;
   onResetXauPaper?: () => void;
+  onResetAllEntries?: () => void;
   cryptoData?: CryptoDeskResponse | null;
   cryptoRules?: CryptoAutoRules;
   onUpdateCryptoRules?: (patch: Partial<CryptoAutoRules>) => void;
@@ -140,7 +141,7 @@ export function AutoPilotView({
   oiSummaryBySymbol,
   onOpenOI,
   onOpenPnL,
-  initialDesk = 'equities',
+  initialDesk = 'xauusd',
   goldDesk = null,
   goldNews = null,
   goldRules,
@@ -156,6 +157,7 @@ export function AutoPilotView({
   onUpdateXauRules,
   onExecuteXauPlan,
   onResetXauPaper,
+  onResetAllEntries,
   cryptoData = null,
   cryptoRules,
   onUpdateCryptoRules,
@@ -482,6 +484,23 @@ export function AutoPilotView({
         </div>
       )}
 
+      {(deskTab === 'equities' || deskTab === 'gold' || deskTab === 'crypto') && (
+        <div className="px-3.5 py-2.5 rounded-md border border-amber-500/35 bg-amber-50/70 dark:bg-amber-500/10 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-800 dark:text-amber-300">
+          <span>
+            Tradeify 25K 2-Step Lite mode is active on <strong>XAUUSD Spot</strong>. Non-CFD desks are paused so only rule-compliant entries run.
+          </span>
+          {showXauSwitcher && (
+            <button
+              type="button"
+              onClick={() => setDeskTab('xauusd')}
+              className="px-2.5 py-1 rounded border border-amber-500/50 bg-white dark:bg-slate-900 font-semibold text-amber-700 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-500/20 whitespace-nowrap"
+            >
+              Open Tradeify 25K (XAUUSD)
+            </button>
+          )}
+        </div>
+      )}
+
       {showGoldSwitcher && deskTab === 'gold' && goldRules && onUpdateGoldRules && onExecuteGoldPlan && onResetGoldPaper ? (
         <GoldAutoPilotPanel
           desk={goldDesk}
@@ -513,6 +532,7 @@ export function AutoPilotView({
           onExecutePlan={onExecuteXauPlan}
           onClosePosition={onClosePosition}
           onResetXauPaper={onResetXauPaper}
+          onResetAllEntries={onResetAllEntries}
           onOpenGoldDesk={onOpenGoldDesk}
           mt5Status={mt5Status}
           onPunchMt5={onPunchMt5}

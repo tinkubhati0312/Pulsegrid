@@ -19,6 +19,13 @@ import {
   type GoldMacroLevels,
 } from './goldAutoTrader.ts';
 import { compactReasonNote, type ExplanationStep } from './goldGuard.ts';
+import {
+  TRADEIFY_25K_BALANCE,
+  TRADEIFY_METALS_LEVERAGE,
+  getTradeifyStageSpec,
+  isTradeifyWeekendCutoff,
+  type TradeifyStage,
+} from './tradeifyRules.ts';
 
 function round2(n: number): number {
   if (!Number.isFinite(n)) return 0;
@@ -46,33 +53,46 @@ export type XauSetupKind = 'PULLBACK' | 'BREAKOUT' | 'DOM_SCALP';
 export interface XauUsdAutoRules {
   enabled: boolean;
   lotCode: XauLotCode; // 0.01 = 1 oz, 0.10 = 10 oz, 1.00 = 100 oz (standard FX lot)
-  leverage: number; // e.g., 20, 50, 100
+  leverage: number; // Tradeify FX CFD Metals = 1:15
   strategyMode: XauStrategyMode;
-  capital: number; // USD paper capital
-  riskPerTradePct: number; // e.g., 1.0%
-  maxTradesPerDay: number; // e.g., 4
-  maxDailyLossPct: number; // e.g., 2.0%
-  minSentimentScore: number; // e.g., 15
-  domTriggerPct: number; // e.g., 60% bid/ask imbalance threshold for DOM scalp
-  eventBlackoutMin: number; // pause entries around High-impact USD events
+  capital: number; // Tradeify 25K 2-Step Lite = $25,000
+  riskPerTradePct: number; // Conservative 0.5% ($125 on $25K -> 8 losses cushion on $1,000 static floor)
+  maxTradesPerDay: number; // Strict 2/day cap to prevent overtrading
+  maxDailyLossPct: number; // Soft self-imposed guard (Official Tradeify 2-Step Lite daily loss = None)
+  minSentimentScore: number; // Strict macro filter (min 25 to skip choppy noise)
+  domTriggerPct: number; // e.g., 65% bid/ask imbalance threshold for DOM scalp
+  eventBlackoutMin: number; // Funded enforces mandatory >=5m around High-impact USD events
   exitOnMacroFlip: boolean;
   exitOnDomFlip: boolean;
+  // Tradeify FX CFD 25K 2-Step Lite rule controls
+  tradeifyStage?: TradeifyStage;
+  strictConfluenceOnly?: boolean; // Requires Macro + Price Trigger + DOM + DXY + Spread + Safety all passing
+  maxSpreadUsd?: number; // Blocks entries when spread widens above e.g. $0.60
+  cooldownMinutes?: number; // Cooldown between closed & next auto entry (default 30m)
+  enforceWeekendFlat?: boolean; // Auto-flatten & block before Friday close (no weekend hold)
+  softDailyLossGuard?: boolean; // Optional self-imposed daily stop (Tradeify official daily limit = None)
 }
 
 export const DEFAULT_XAU_AUTO_RULES: XauUsdAutoRules = {
   enabled: false,
-  lotCode: '0.10',
-  leverage: 100,
+  lotCode: '0.01',
+  leverage: TRADEIFY_METALS_LEVERAGE, // 1:15 official Metals leverage
   strategyMode: 'auto',
-  capital: 10_000,
-  riskPerTradePct: 1.0,
-  maxTradesPerDay: 4,
-  maxDailyLossPct: 2.0,
-  minSentimentScore: 15,
-  domTriggerPct: 60,
-  eventBlackoutMin: 30,
+  capital: TRADEIFY_25K_BALANCE, // $25,000
+  riskPerTradePct: 0.5, // $125/trade risk
+  maxTradesPerDay: 2,
+  maxDailyLossPct: 1.0, // Soft $250/day stop to protect $1,000 static floor
+  minSentimentScore: 25,
+  domTriggerPct: 65,
+  eventBlackoutMin: 15, // Covers mandatory ±5m in Funded + safe buffer
   exitOnMacroFlip: true,
   exitOnDomFlip: false,
+  tradeifyStage: 'phase1',
+  strictConfluenceOnly: true,
+  maxSpreadUsd: 0.6,
+  cooldownMinutes: 30,
+  enforceWeekendFlat: true,
+  softDailyLossGuard: false,
 };
 
 export const XAU_LOT_SPECS: Record<
@@ -334,11 +354,21 @@ export function evaluateXauUsdAutoPilot(
   nowMs = Date.now(),
 ): XauUsdAutoEvaluation {
   const calendar = newsData?.calendar ?? [];
+  const stageSpec = getTradeifyStageSpec(rules.tradeifyStage ?? 'phase1');
+  // Funded stage mandates >= ±5m news restriction; eval stages respect user buffer (0 disables)
+  const effectiveBlackoutMin = stageSpec.newsTradingAllowed
+    ? Math.max(0, rules.eventBlackoutMin ?? 0)
+    : Math.max(stageSpec.newsBlackoutMinutes, rules.eventBlackoutMin ?? 5);
   const { macroBlackout, nextHighImpact } = detectMacroBlackout(
     calendar,
-    rules.eventBlackoutMin,
+    effectiveBlackoutMin,
     nowMs,
   );
+  const weekendCutoff =
+    rules.enforceWeekendFlat === false
+      ? { blockNewEntries: false, forceFlatten: false, reason: null }
+      : isTradeifyWeekendCutoff(nowMs);
+  const maxSpreadUsd = Math.max(0.1, rules.maxSpreadUsd ?? 0.6);
 
   const domStats = computeDomWallStats(data?.orderBook ?? null);
   const dxy = data?.relatedAssets.find((a) => a.symbol === 'DX-Y.NYB') ?? null;
@@ -513,13 +543,29 @@ export function evaluateXauUsdAutoPilot(
         detail: `DOM ${opts.side} opposes ${bias.toUpperCase()} macro (${score >= 0 ? '+' : ''}${score})`,
       };
     }
+    const spreadWide = Number.isFinite(spot.spread) && spot.spread > maxSpreadUsd;
+    const strictConfluence = rules.strictConfluenceOnly !== false;
+    const domAligned = checks[2].passed;
+    const dxyAligned = checks[3].passed;
     const coreGate = isDomScalp
       ? checks[0].passed &&
         !domOpposesMacro &&
         (rules.strategyMode === 'dom_scalp' || domScalpTriggered(opts.side))
       : bias !== 'neutral' && opts.side === macroAlignedSide;
-    const qualified = coreGate && opts.triggered && !macroBlackout.active && !domOpposesMacro;
-    const firstFailed = checks.find((c) => !c.passed);
+    const confluenceGate = strictConfluence ? domAligned && dxyAligned : true;
+    const qualified =
+      coreGate &&
+      confluenceGate &&
+      opts.triggered &&
+      !macroBlackout.active &&
+      !domOpposesMacro &&
+      !spreadWide &&
+      !weekendCutoff.blockNewEntries;
+    const firstFailed = spreadWide
+      ? { label: 'Spread Guard', detail: `$${spot.spread.toFixed(2)} > $${maxSpreadUsd.toFixed(2)} max` }
+      : weekendCutoff.blockNewEntries
+        ? { label: 'Weekend Cutoff', detail: weekendCutoff.reason ?? 'No weekend hold' }
+        : checks.find((c) => !c.passed);
 
     const macroText = dxy || us10y
       ? `Macro ${bias.toUpperCase()} (${score >= 0 ? '+' : ''}${score}${dxy ? `, DXY ${dxy.changePct >= 0 ? '+' : ''}${dxy.changePct.toFixed(2)}%` : ''}${us10y ? `, US10Y ${us10y.changePct >= 0 ? '+' : ''}${us10y.changePct.toFixed(2)}%` : ''})`
@@ -565,10 +611,14 @@ export function evaluateXauUsdAutoPilot(
       },
       {
         factor: 'Safety Guards',
-        status: macroBlackout.active ? 'fail' : 'pass',
+        status: macroBlackout.active || spreadWide || weekendCutoff.blockNewEntries ? 'fail' : 'pass',
         detail: macroBlackout.active
           ? `Paused for ${macroBlackout.event?.title ?? 'High-impact USD event'} (${macroBlackout.minutesAway}m).`
-          : `Event guard clear · One-direction Gold lock active (no simultaneous BUY & SELL).`,
+          : weekendCutoff.blockNewEntries
+            ? weekendCutoff.reason ?? 'Tradeify Friday cutoff active (no weekend hold).'
+            : spreadWide
+              ? `Blocked: spread $${spot.spread.toFixed(2)} exceeds $${maxSpreadUsd.toFixed(2)} max.`
+              : `Tradeify ${stageSpec.shortLabel} clear · Spread $${spot.spread.toFixed(2)} · 1-dir lock active.`,
       },
     ];
 
@@ -685,53 +735,21 @@ export function evaluateXauUsdAutoPilot(
       : `Needs ${brSide === 'SELL' ? '≤' : '≥'} $${brTrigger.toFixed(2)}`,
   });
 
-  // Setup 3: Live 10-Layer DOM Imbalance Scalp (0.65× risk, anchors stop behind strongest wall)
-  const domSide: TradeSide = domStats.buyPressurePct >= 50 ? 'BUY' : 'SELL';
-  const domWallStop =
-    domSide === 'BUY'
-      ? (domStats.strongestBidWall?.price ?? levels.price - 5) - 1.5
-      : (domStats.strongestAskWall?.price ?? levels.price + 5) + 1.5;
-  const domTriggered = domScalpTriggered(domSide);
-  const domPlan = makePlan({
-    id: 'xau-dom-scalp',
-    kind: 'DOM_SCALP',
-    title: domSide === 'BUY' ? 'DOM Buy Scalp (0.65×)' : 'DOM Sell Scalp (0.65×)',
-    subtitle: `Order-book imbalance ≥ ${domThresh}%`,
-    side: domSide,
-    entryMin: domSide === 'BUY' ? spot.bid : spot.bid,
-    entryMax: domSide === 'BUY' ? spot.ask : spot.ask,
-    entryPrice: domSide === 'BUY' ? spot.ask : spot.bid,
-    rawStop: domWallStop,
-    rrT1: 1.2,
-    rrT2: 2.0,
-    riskScale: 0.65,
-    triggered: domTriggered,
-    triggerDetail: domTriggered
-      ? `${domStats.domSignal} · ${domStats.buyPressurePct.toFixed(1)}% Bid`
-      : `Need ${domSide === 'BUY' ? `≥${domThresh}` : `≤${100 - domThresh}`}% (now ${domStats.buyPressurePct.toFixed(1)}%)`,
-  });
-
-  const plans = [pbPlan, brPlan, domPlan];
+  // Intraday & Swing trades only — DOM scalp entries are excluded
+  const plans = [pbPlan, brPlan];
   let preferredPlan: XauUsdTradePlan | null = null;
   if (rules.strategyMode === 'pullback') {
     preferredPlan = pbPlan;
   } else if (rules.strategyMode === 'breakout') {
     preferredPlan = brPlan;
-  } else if (rules.strategyMode === 'dom_scalp') {
-    preferredPlan = domPlan;
   } else {
-    // Auto mode strictly stays aligned with the prevailing macro direction (never whipsaws into opposing scalps)
+    // Auto (including any legacy 'dom_scalp' saved value) strictly follows Intraday/Swing Pullback & Breakout
     preferredPlan =
       plans.find(
         (p) =>
           p.qualified &&
-          p.kind !== 'DOM_SCALP' &&
           (macroAlignedSide === 'NONE' || p.side === macroAlignedSide),
-      ) ??
-      plans.find(
-        (p) => p.qualified && (macroAlignedSide === 'NONE' || p.side === macroAlignedSide),
-      ) ??
-      pbPlan;
+      ) ?? pbPlan;
   }
 
   return {
@@ -956,6 +974,27 @@ export function processXauUsdPaperTick(
         market: 'US',
         reason: 'T2_HIT',
         message: `XAUUSD Auto Exit (T2) ${pos.side} ${label} @ $${exitPrice2.toFixed(2)} (+$${trade.pnl.toFixed(2)})`,
+      });
+      continue;
+    }
+
+    // 2b. Tradeify FX Friday close / weekend auto-flatten (no weekend holding allowed)
+    if (rules.enforceWeekendFlat !== false && isTradeifyWeekendCutoff(nowMs).forceFlatten) {
+      const trade = buildClosed(
+        price,
+        pos.quantity,
+        currentLots,
+        'BIAS_REVERSAL',
+        'Tradeify Friday cutoff — auto-flat before weekend close',
+        'wknd',
+        label,
+      );
+      newlyClosed.push(trade);
+      events.push({
+        symbol: 'XAUUSD',
+        market: 'US',
+        reason: 'BIAS_REVERSAL',
+        message: `Tradeify Weekend Guard: Auto-closed ${pos.side} ${label} @ $${price.toFixed(2)} (${trade.pnl >= 0 ? '+' : ''}$${trade.pnl.toFixed(2)})`,
       });
       continue;
     }
